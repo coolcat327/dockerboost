@@ -33,7 +33,7 @@ Pull and Download share single-image selections. Choose a source manually or aut
 
 [01 Offline install](#01-install-docker-and-compose-offline) · [02 Offline image transfer](#02-take-an-image-offline-from-the-browser) · [03 Queue sharing](#03-share-an-image-download-queue) · [04 Compose batch export](#04-export-a-batch-of-images-from-compose)
 
-Each pair shows the traditional workflow on the left and DockerBoost on the right. Click a clip to see it full size.
+Compare the traditional workflow on the left (amber) with DockerBoost on the right (blue). The ring tracks the current step, and the three bars track the full workflow. Click a clip to see it full size.
 
 ### 01. Install Docker and Compose offline
 

@@ -71,7 +71,7 @@ REMOTION_BROWSER_EXECUTABLE="/Applications/Google Chrome.app/Contents/MacOS/Goog
 | `src/motion.ts` | 画布、帧率、分幕和缓动参数 |
 | `render.mjs`、`remotion.config.ts` | 选择合成、调用渲染、压缩与导出 GIF |
 
-离线安装、镜像转移和批量归档在幕间淡入淡出，由文件、镜像层或终端图标沿弧线衔接前后画面。队列分享通过同一条轨道传递链接或归档，并切换两侧面板的内容。
+字幕旁的圆环显示当前幕的进度，底部三段进度条在循环淡出前全部填满。离线安装、镜像转移和批量归档在幕间淡入淡出，由文件、镜像层或终端图标沿弧线衔接前后画面。队列分享通过同一条轨道传递链接或归档，并切换两侧面板的内容。
 
 转场与画面编排参考 [Remotion Transitions](https://www.remotion.dev/docs/transitions/)、[Remotion Components](https://www.remotion.dev/docs/components) 和 [Code Hike 模板](https://www.remotion.dev/templates/code-hike)。
 

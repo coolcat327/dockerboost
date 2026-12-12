@@ -103,6 +103,16 @@ registrations.forEach(({ feature, tab, panel }, index) => {
   panel.setAttribute('aria-labelledby', tab.id);
   tab.addEventListener('click', () => selectTab(feature.id));
   panel.addEventListener('beforematch', () => selectTab(feature.id));
+  const shortcut = document.querySelector(`[data-open-tool="${feature.id}"]`);
+  if (shortcut) {
+    shortcut.setAttribute('aria-controls', panel.id);
+    shortcut.addEventListener('click', () => {
+      selectTab(feature.id);
+      tab.focus({ preventScroll: true });
+      tabs.scrollIntoView({ block: 'start' });
+    });
+    shortcut.disabled = false;
+  }
   tab.addEventListener('keydown', (event) => {
     let target;
     if (event.key === 'ArrowRight') target = (index + 1) % registrations.length;

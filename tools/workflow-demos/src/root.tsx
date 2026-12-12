@@ -33,12 +33,18 @@ const handoffs = {
 
 function HandoffToken({icon, from, to, mix}: Handoff & {mix: number}) {
   const lift = 4 * mix * (1 - mix);
-  return <div className="transition-token" style={{
-    left: `${from[0] + (to[0] - from[0]) * mix}%`,
-    top: `calc(${from[1] + (to[1] - from[1]) * mix}% - ${28 * lift}px)`,
-    opacity: Math.min(1, 6 * mix, 6 * (1 - mix)),
-    transform: `translate(-50%, -50%) scale(${.76 + .24 * lift})`,
-  }}><Icon name={icon} size={30}/></div>;
+  return <>
+    <svg className="flight-path" viewBox="0 0 100 100" preserveAspectRatio="none" style={{opacity: lift}}>
+      <path d={`M ${from.join(' ')} Q ${(from[0] + to[0]) / 2} ${(from[1] + to[1]) / 2 - 23} ${to.join(' ')}`}
+        pathLength="1" strokeDasharray={`${mix} 1`} vectorEffect="non-scaling-stroke"/>
+    </svg>
+    <div className="transition-token" style={{
+      left: `${from[0] + (to[0] - from[0]) * mix}%`,
+      top: `calc(${from[1] + (to[1] - from[1]) * mix}% - ${28 * lift}px)`,
+      opacity: Math.min(1, 6 * mix, 6 * (1 - mix)),
+      transform: `translate(-50%, -50%) scale(${.76 + .24 * lift})`,
+    }}><Icon name={icon} size={30}/></div>
+  </>;
 }
 
 function SceneArt(props: Clip) {
@@ -59,6 +65,10 @@ function SceneArt(props: Clip) {
   const outgoing = previous && mix < .5;
   const visible = outgoing ? previous : current;
   const captionBeat = visible.beat;
+  const progress = BEATS.map((start, i) => {
+    const end = BEATS[i + 1] ?? loopStart;
+    return linear(frame, start, end - 1) * (1 - restart);
+  });
   const [title, detail] = story[variant][captionBeat];
   const Shot = scene === 'share' ? null : scenes[scene];
   const handoff = scene !== 'share' && !looping && beat > 0 ? handoffs[scene][beat - 1] : undefined;
@@ -90,17 +100,20 @@ function SceneArt(props: Clip) {
     </div>
     <footer className="caption">
       <div className="caption-title" style={{opacity: focus}}>
-        <div className="beat-index">0{captionBeat + 1}</div>
+        <div className="beat-index">
+          <svg viewBox="0 0 44 44">
+            <circle cx="22" cy="22" r="20" pathLength="1" strokeDasharray={`${progress[captionBeat]} 1`}/>
+          </svg>
+          0{captionBeat + 1}
+        </div>
         <div>
           <h1>{localize(language, title)}</h1>
           <p>{localize(language, detail)}</p>
         </div>
       </div>
-      <div className="timeline">{BEATS.map((start, i) => {
-        const end = BEATS[i + 1] ?? DURATION;
-        const progress = (1 - restart) * linear(frame, start, end - 1);
-        return <div key={start}><i style={{width: `${progress * 100}%`}}/></div>;
-      })}</div>
+      <div className="timeline">{progress.map((value, i) =>
+        <div key={i}><i style={{width: `${value * 100}%`}}/></div>
+      )}</div>
     </footer>
   </AbsoluteFill>;
 }

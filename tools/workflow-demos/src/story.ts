@@ -57,12 +57,12 @@ export const stories = {
   batch: {
     number: '04', name: ['Compose 批量归档', 'COMPOSE BATCH EXPORT'],
     traditional: [
-      [['手动抄出每个镜像', 'Copy each image reference'], ['从 Compose 逐项找出镜像，准备目标架构的命令', 'Find each image in Compose and prepare its platform-specific command']],
-      [['每个镜像都跑一遍命令', 'Repeat pull and save for every image'], ['在联网 Docker 主机上切换镜像名，反复拉取和导出', 'On a connected Docker host, change the image name and repeat the commands']],
+      [['手动抄出每个镜像', 'Copy each image reference'], ['从 Compose 逐项找出镜像，准备目标架构的命令', 'Write a pull command for each image and target platform']],
+      [['每个镜像都跑一遍命令', 'Repeat pull and save for every image'], ['在联网 Docker 主机上切换镜像名，反复拉取和导出', 'Repeat both commands for each image on a connected Docker host']],
       [['逐份检查导出的 TAR', 'Check each export by hand'], ['核对归档和服务是否一一对应', 'Make sure each TAR matches the intended service']],
     ],
     boost: [
-      [['导入 Compose，复制一条命令', 'Import Compose and copy one command'], ['自动提取镜像，选好架构后复制批量命令', 'Build the queue from Compose and copy one command for the chosen platform']],
+      [['导入 Compose，复制一条命令', 'Import Compose and copy one command'], ['自动提取镜像，选好架构后复制批量命令', 'Choose a platform and copy one command for the queue']],
       [['一条命令并发下载', 'Download in parallel from the terminal'], ['联网机器有常用 shell 工具即可，无需 Docker', 'Run the batch with common shell tools on a machine without Docker']],
       [['每个镜像生成一份 TAR', 'Get one TAR per image'], ['独立归档存到本地，可以按需分开转移', 'The archives are saved locally and can be transferred separately']],
     ],
