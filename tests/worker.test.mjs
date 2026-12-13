@@ -395,7 +395,7 @@ test('digest blobs allow one-day browser caching while errors and upstream restr
 
 test('every GET API preserves explicit 405/Allow including HEAD without contacting upstream', async t => {
   t.mock.method(globalThis, 'fetch', () => { assert.fail('method rejection must happen before upstream work'); });
-  const paths = ['/api/install/catalog', '/api/install/asset', '/api/install/plan', '/api/install/script', '/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-script', '/api/share'];
+  const paths = ['/api/install/k3s/catalog', '/api/install/k3s/asset', '/api/install/catalog', '/api/install/asset', '/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-script', '/api/share'];
   for (const path of paths) for (const method of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
     const response = await request(path, { method });
     assert.equal(response.status, 405, `${method} ${path}`);
@@ -404,7 +404,7 @@ test('every GET API preserves explicit 405/Allow including HEAD without contacti
 });
 
 test('unknown API paths and trailing slashes stay JSON 404 while other paths use assets', async () => {
-  for (const path of ['/api', '/api/unknown', '/api/install/unknown', '/api/health/', '/api/install/catalog/']) {
+  for (const path of ['/api', '/api/unknown', '/api/install/unknown', '/api/install/plan', '/api/install/script', '/api/health/', '/api/install/catalog/']) {
     for (const method of ['GET', 'POST']) {
       const response = await request(path, { method });
       assert.equal(response.status, 404, `${method} ${path}`);
@@ -652,4 +652,42 @@ test('platform resolution prefers exact matches and accepts variants only for ge
   assert.equal(resolved.status, 200);
   assert.equal((await resolved.json()).platform, 'linux/arm64/v8');
   assert.ok(requested.some(path => path.endsWith(variantDigest)));
+});
+
+test('K3s catalog prefers stable and excludes testing, obsolete and duplicate channels', async t => {
+  const stable = 'v1.34.2+k3s1', latest = 'v1.35.1+k3s1';
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, 'https://update.k3s.io/v1-release/channels');
+    return Response.json({ data: [
+      { id: 'testing', latest: 'v1.36.0+k3s1' }, { id: 'latest', latest },
+      { id: 'stable', latest: stable }, { id: 'v1.34', latest: stable },
+      { id: 'v1.16', latest: 'v1.16.2+k3s1' }
+    ] });
+  });
+  const response = await request('/api/install/k3s/catalog');
+  assert.deepEqual(await response.json(), { versions: [stable, latest] });
+});
+
+test('K3s assets validate input, pin all sources to the release and stream cancellation', async t => {
+  const path = '/api/install/k3s/asset?arch=arm64&release=v1.34.1%2Bk3s1&kind=';
+  const urls = [];
+  let cancelled = false;
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url);
+    return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { headers: { 'Content-Length': '1234' } });
+  });
+  for (const url of [path + 'unknown', path.replace('arm64', 'arm') + 'binary', path.replace('v1.34.1', '../x') + 'images']) {
+    assert.equal((await request(url)).status, 400);
+  }
+  assert.equal(urls.length, 0);
+  for (const kind of ['binary', 'images', 'checksums', 'installer']) {
+    const response = await request(path + kind);
+    assert.equal(response.headers.get('content-length'), '1234');
+    await response.body.cancel();
+    assert.ok(cancelled);
+    cancelled = false;
+  }
+  const base = 'https://github.com/k3s-io/k3s/releases/download/v1.34.1%2Bk3s1/';
+  assert.deepEqual(urls, [base + 'k3s-arm64', base + 'k3s-airgap-images-arm64.tar.zst', base + 'sha256sum-arm64.txt',
+    'https://raw.githubusercontent.com/k3s-io/k3s/v1.34.1%2Bk3s1/install.sh']);
 });

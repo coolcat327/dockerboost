@@ -1,0 +1,11 @@
+{
+  "data-root": "/var/lib/docker",
+  "userland-proxy-path": "/usr/bin/docker-proxy",
+  "registry-mirrors": [],
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  },
+  "live-restore": true
+}

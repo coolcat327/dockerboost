@@ -1,7 +1,4 @@
-import { installState } from './install-state';
-
-export function offlineInstaller(arch: string, docker: string, compose: string): string {
-  return `#!/bin/sh
+#!/bin/sh
 # Offline installer: no network requests are made here.
 set -eu
 
@@ -16,19 +13,30 @@ command -v systemctl >/dev/null || fail '需要 systemd Linux'
 command -v tar >/dev/null || fail '需要 tar'
 # Static Docker bundles do not include the host firewall utilities.
 for tool in iptables ip6tables; do
-  command -v "$tool" >/dev/null || fail "缺少 \${tool}；Debian/Ubuntu 请先安装 iptables 软件包，离线主机需提前准备该包及其依赖。"
+  command -v "$tool" >/dev/null || fail "缺少 ${tool}；Debian/Ubuntu 请先安装 iptables 软件包，离线主机需提前准备该包及其依赖。"
 done
-${installState}
+. "$(dirname -- "$0")/scripts/common.sh"
+# Treat package metadata as data, never as shell code.
+[ -f dist-info.txt ] && [ ! -L dist-info.txt ] || fail '缺少 dist-info.txt'
+arch=$(sed -n 's/^arch=//p' dist-info.txt)
+docker=$(sed -n 's/^docker_version=//p' dist-info.txt)
+compose=$(sed -n 's/^compose_version=//p' dist-info.txt)
+case "$arch" in x86_64|aarch64|armhf|ppc64le|s390x) ;; *) fail '架构无效' ;; esac
+for version in "$docker" "$compose"; do
+  case "$version" in *[!0-9.]*) fail '版本无效' ;; esac
+  printf '%s\n' "$version" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$' || fail '版本无效'
+done
 if exists "$state"; then
   check_state
-  [ "$(cat "$state/package")" = '${arch}/${docker}/${compose}' ] || fail '已有其他版本的安装记录，请先卸载再更换版本'
+  [ "$(cat "$state/package")" = "$arch/$docker/$compose" ] || fail '已有其他版本的安装记录，请先卸载再更换版本'
   [ "$(cat "$state/status")" = installed ] || fail '上次安装/卸载未完成，请先运行配套卸载脚本恢复'
   echo '已安装，无需重复安装；保留当前配置。'
   exit 0
 fi
 actual=$(uname -m)
-[ "$actual" = '${arch}' ]${arch === 'armhf' ? ' || [ "$actual" = armv7l ]' : ''} || fail '安装包与 CPU 架构不匹配'
-[ -f docker-${docker}.tgz ] && [ -f docker-compose ] && [ -f daemon.json ] && [ -f docker.service ] || fail '安装包不完整'
+[ "$arch:$actual" != armhf:armv7l ] || actual=armhf
+[ "$actual" = "$arch" ] || fail '安装包与 CPU 架构不匹配'
+[ -f "docker-$docker.tgz" ] && [ -f docker-compose ] && [ -f daemon.json ] && [ -f docker.service ] || fail '安装包不完整'
 if command -v docker >/dev/null || exists /usr/local/bin/docker || systemctl cat docker.service >/dev/null 2>&1 || systemctl cat docker.socket >/dev/null 2>&1 || systemctl cat containerd.service >/dev/null 2>&1 || exists /etc/systemd/system/docker.service; then
   fail '检测到现有 Docker，请先备份并手动处理旧安装，避免覆盖。'
 fi
@@ -42,77 +50,21 @@ if exists "$backup"; then
   reuse_backup=true
   echo '检测到配置备份，将直接使用备份配置。'
 fi
-# Press Enter to accept the displayed default; input is always read literally.
-ask() {
-  printf '%s [%s]: ' "$1" "$2"
-  IFS= read -r answer
-  if [ -z "$answer" ]; then
-    answer="$2"
-  fi
-}
-
-matches() {
-  printf '%s\\n' "$1" | LC_ALL=C grep -Eq "$2"
-}
-
-# Collect settings only when no saved configuration is available.
-if [ "\${reuse_backup:-false}" = false ]; then
-ask 'Docker 数据目录（绝对路径，无空格）' '/var/lib/docker'
-data_root="$answer"
-matches "$data_root" '^/[a-zA-Z0-9_./-]+$' || fail '数据目录无效'
-ask '镜像加速地址（留空或输入 none 禁用）' ''
-mirror="$answer"
-[ -z "$mirror" ] || [ "$mirror" = none ] || matches "$mirror" '^https?://[a-zA-Z0-9.:/_-]+$' || fail '镜像地址无效'
-ask '单个日志最大大小（如 10m）' '10m'
-log_size="$answer"
-matches "$log_size" '^[1-9][0-9]*[kmg]$' || fail '日志大小无效'
-ask '保留日志文件数量' '3'
-log_files="$answer"
-matches "$log_files" '^[1-9][0-9]*$' || fail '日志数量无效'
-ask '启用 live-restore（true/false）' 'true'
-live="$answer"
-[ "$live" = true ] || [ "$live" = false ] || fail '请输入 true 或 false'
-
-fi
-
-# Use a disposable directory for unpacking and validating the generated config.
+# Use a disposable directory for unpacking and validating the bundle config.
 work=$(mktemp -d)
-tar -xzf docker-${docker}.tgz -C "$work"
+tar -xzf "docker-$docker.tgz" -C "$work"
 [ -x "$work/docker/docker-proxy" ] || fail '静态包缺少可执行的 docker-proxy'
 "$work/docker/dockerd" --version
 chmod +x docker-compose
 ./docker-compose version
-if [ "\${reuse_backup:-false}" = true ]; then
+if [ "${reuse_backup:-false}" = true ]; then
   cp -p -- "$backup" "$work/daemon.json"
 else
-if [ -z "$mirror" ] || [ "$mirror" = none ]; then
-  mirrors='[]'
-else
-  mirrors="[\\\"$mirror\\\"]"
-fi
-
-write_daemon_config() {
-  proxy_path="$1"
-
-  cat > "$work/daemon.json" <<EOF_CONFIG
-{
-  "data-root": "$data_root",
-  "userland-proxy-path": "$proxy_path",
-  "registry-mirrors": $mirrors,
-  "log-driver": "json-file",
-  "log-opts": {
-    "max-size": "$log_size",
-    "max-file": "$log_files"
-  },
-  "live-restore": $live
-}
-EOF_CONFIG
-}
-
-# Validate with the unpacked proxy; the final installation path does not exist yet.
-write_daemon_config "$work/docker/docker-proxy"
-"$work/docker/dockerd" --validate --config-file="$work/daemon.json"
-write_daemon_config /usr/bin/docker-proxy
+  [ ! -L daemon.json ] || fail 'daemon.json 不能是符号链接'
+  cp daemon.json "$work/daemon.json"
+  # The final proxy path does not exist until after installation.
+  sed 's|"/usr/bin/docker-proxy"|"'"$work"'/docker/docker-proxy"|g' "$work/daemon.json" > "$work/check.json"
+  "$work/docker/dockerd" --validate --config-file="$work/check.json"
 fi
 
 # Prepare the uninstall manifest and reject conflicts before writing system files.
@@ -122,7 +74,7 @@ record() {
   if exists "$1"; then
     [ "$1" = /etc/docker/daemon.json ] && [ -f "$1" ] && [ ! -L "$1" ] || fail "目标已存在，拒绝覆盖：$1"
   fi
-  printf '%s\\n' "$1" >> "$work/files"
+  printf '%s\n' "$1" >> "$work/files"
 }
 for binary in "$work"/docker/*; do
   [ -f "$binary" ] && [ ! -L "$binary" ] || fail '静态包包含非普通程序文件'
@@ -136,8 +88,8 @@ done
 mkdir -m 700 "$state.pending" || fail '存在未完成的安装记录暂存目录，请先检查'
 pending_owned=true
 cp "$work/files" "$state.pending/files"
-printf '%s\\n' dockerboost-offline-v1 > "$state.pending/format"
-printf '%s\\n' '${arch}/${docker}/${compose}' > "$state.pending/package"
+printf '%s\n' dockerboost-offline-v1 > "$state.pending/format"
+printf '%s\n' "$arch/$docker/$compose" > "$state.pending/package"
 echo pending > "$state.pending/status"
 mv "$state.pending" "$state"
 pending_owned=false
@@ -162,10 +114,8 @@ systemctl daemon-reload
 systemctl enable --now docker
 docker --version
 compose_version=$(docker compose version)
-printf 'docker compose 可用：%s\\n' "$compose_version"
+printf 'docker compose 可用：%s\n' "$compose_version"
 compose_version=$(docker-compose version)
-printf 'docker-compose 可用：%s\\n' "$compose_version"
+printf 'docker-compose 可用：%s\n' "$compose_version"
 echo installed > "$state/status"
 echo '安装完成。离线镜像请使用 docker load -i image.tar。'
-`;
-}

@@ -81,7 +81,7 @@ test('JSON APIs, errors and installation catalog work without static Response.js
   assert.equal(catalog.headers.get('content-type'), 'application/json');
   assert.equal(catalog.headers.get('cache-control'), 'public, max-age=300');
   assert.deepEqual(await catalog.json(), { docker: ['28.0.1'], compose: '2.35.0' });
-  for (const path of ['/api/health', '/api/sources', '/api/install/plan?arch=aarch64&docker=28.0.1&compose=2.35.0']) {
+  for (const path of ['/api/health', '/api/sources']) {
     const response = await request(path);
     assert.equal(response.status, 200);
     assert.ok(await response.json());

@@ -1,0 +1,28 @@
+    # 每行 KEY=value，不加引号或行尾注释。所有节点共用，权限 600。
+    # 集群密钥，首次部署后请安全备份，扩容时务必保持不变。
+K3S_TOKEN=
+    # VIP 或固定 IPv4，留空自动使用 nodes.conf 中 server-init 的 IP，端口 6443。
+K3S_ENDPOINT=
+    # 持久数据根目录，包含容器镜像、etcd 和快照。使用绝对路径。
+K3S_DATA_DIR=/data/k3s
+    # 期望的叶证书有效天数。非稳定接口，以实际签发结果为准。
+CERT_DAYS=3650
+    # Pod 与 Service 的 IPv4 网络，避免与物理网络和彼此重叠。
+    # DNS 使用 Service 网络第 10 个地址。建群后不要修改网段。
+POD_CIDR=10.42.0.0/16
+SERVICE_CIDR=10.43.0.0/16
+    # 内置组件。true 启用，false 禁用。所有 Server 必须一致。
+    # Traefik 入口控制器
+TRAEFIK=true
+    # ServiceLB 负载均衡器
+SERVICELB=true
+    # 本地卷供应器
+LOCAL_STORAGE=true
+    # 节点和 Pod 资源指标
+METRICS_SERVER=true
+    # etcd 本地定时快照，保存在数据目录 server/db/snapshots。
+ETCD_SNAPSHOTS=true
+    # 间隔小时数（1、2、3、4、6、8、12、24），按整点执行。
+SNAPSHOT_HOURS=12
+    # 每台 Server 保留的定时快照数量
+SNAPSHOT_RETENTION=5

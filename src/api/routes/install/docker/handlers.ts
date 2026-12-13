@@ -1,8 +1,7 @@
-import { jsonResponse } from '../../common/http';
-import { upstream, latestComposeVersion, architectures, composeAssetPath } from './releases';
-import { installFiles } from './bundle';
-import { bundleDownloadScript } from './offline-bundle-script';
-import { HttpError } from '../../common/errors';
+import { jsonResponse } from '../../../common/http';
+import { upstream } from '../upstream';
+import { latestComposeVersion, architectures, composeAssetPath } from './releases';
+import { HttpError } from '../../../common/errors';
 
 const versionPattern = /^\d+\.\d+\.\d+$/;
 function architecture(url: URL) {
@@ -35,21 +34,4 @@ export async function assetResponse(request: Request) {
   const composeUrl = `https://github.com${composeAssetPath(selected.arch, selected.compose)}`;
   const response = await upstream(kind === 'docker' ? dockerUrl : composeUrl);
   return new Response(response.body, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=86400', ...(response.headers.has('content-length') ? { 'Content-Length': response.headers.get('content-length')! } : {}) } });
-}
-export function planResponse(request: Request) {
-  const url = new URL(request.url), selected = options(url);
-  return jsonResponse({ files: installFiles(selected.arch, selected.docker, selected.compose, url.origin) }, { headers: { 'Cache-Control': 'no-store' } });
-}
-export function scriptResponse(request: Request) {
-  const url = new URL(request.url), selected = options(url);
-  const files = installFiles(selected.arch, selected.docker, selected.compose, url.origin);
-  const name = `docker-offline-${selected.arch}-docker-${selected.docker}-compose-${selected.compose}`;
-  const assetUrl = (kind: 'docker' | 'compose') => {
-    const asset = new URL('/api/install/asset', url.origin);
-    asset.search = new URLSearchParams({ arch: selected.arch, docker: selected.docker, compose: selected.compose, kind }).toString();
-    const version = url.searchParams.get('version');
-    if (version) asset.searchParams.set('version', version);
-    return asset.href;
-  };
-  return new Response(bundleDownloadScript(files, name, selected.docker, assetUrl('docker'), assetUrl('compose')), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
 }

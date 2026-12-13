@@ -18,7 +18,7 @@ test('terminal download scratch directories live beside the script and are remov
       ['download-docker.sh', ['https://example.com', 'x86_64', '28.1.1', '2.35.1', 'build'], ['.dockerboost-install.']],
     ]) {
       const helper = join(scripts, file);
-      await writeFile(helper, await readFile(resolve('public', file)));
+      await writeFile(helper, await readFile(file === 'download-docker.sh' ? resolve('src/client/features/install/docker/offline/download.sh') : resolve('public', file)));
       const result = spawnSync('sh', [helper, ...args], { cwd, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MARKER: join(root, 'marker'), SCRIPTS: scripts } });
       assert.notEqual(result.status, 0);
       const during = JSON.parse(await readFile(join(root, 'marker'), 'utf8'));

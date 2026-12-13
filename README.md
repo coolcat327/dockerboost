@@ -20,7 +20,7 @@ DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中
 
 | 站内标签 | 用途 |
 | --- | --- |
-| 安装 | 生成在线安装命令，或下载包含 Docker 和 Compose 的离线包 |
+| 安装 | 在线安装 Docker，或下载 Docker + Compose 离线包、带节点配置的 K3s 离线包 |
 | 配置 | 生成镜像加速配置、备份和恢复命令 |
 | 拉取 | 按镜像和架构生成拉取及标签命令，支持批量导入镜像列表或 Compose |
 | 下载 | 在浏览器或终端将镜像下载为 TAR，支持批量下载及浏览器内停止、重试 |
@@ -38,7 +38,7 @@ DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中
 ### 01. 离线安装 Docker 和 Compose
 
 - **传统流程** 分别下载 Docker 和 Compose，核对目标架构，复制文件并配置 systemd 服务。
-- **DockerBoost** 选好架构和 Docker 版本，下载一份含 Docker、Compose、校验文件和安装脚本的离线包。拷贝到目标 Linux 后解包，按包内说明安装。
+- **DockerBoost** 选好架构和 Docker 版本，可预设数据目录、镜像源、日志轮转和 live-restore，再下载一份含 Docker、Compose、校验文件和安装脚本的离线包。拷贝到目标 Linux 后解包，首次安装前仍可编辑 `daemon.json`。
 
 <p align="center">
   <a href="docs/assets/workflow-demos/offline-docker-install-traditional-zh.gif"><img src="docs/assets/workflow-demos/offline-docker-install-traditional-zh.gif" width="49%" alt="传统流程 — 分别找 Docker 和 Compose 的发行文件，核对架构，再复制二进制和配置 systemd 服务" /></a>
@@ -87,6 +87,12 @@ DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中
 - **浏览器下载** 需要支持 OPFS 的浏览器和足够磁盘空间。批量保存时，浏览器可能要求允许多文件下载。
 - **终端下载** 需要 `sh`、`curl`、`jq`、`tar` 等常见工具，下载离线安装包还需 `sha256sum`。脚本在正常退出、失败或可捕获中断时清理暂存文件。
 - **Compose 输入** 先用 `docker compose config` 展开变量和多文件配置。导入只提取镜像和平台，`build` 由本地 Docker 工作流处理。
+
+### K3s 离线安装
+
+在 **安装 → K3s** 选择版本和架构（默认 ARM64），按角色或自定义名称分组填写 IP 段，预览从 001 开始的节点编号，并配置 VIP、网段、组件和快照策略。默认部署 3 台可调度的 Server 和 1 台 Agent，使用内置 etcd 和 containerd。浏览器每次下载会生成独立令牌，**同一集群只下载一次**，将同一份 TAR 安全分发至各节点。
+
+解压进入 `k3s-offline/`，检查 `cluster.conf` 和 `nodes.conf`。依次在首台 Server、其余 Server 和 Agent 执行 `sudo bash install.sh`。安装成功后可选择将 Linux 主机名同步为节点名，或稍后运行 `sudo bash set-hostname.sh`。运行 `bash package.sh` 在内网创建、复制、校验和打包多套集群配置。扩容时保留原令牌，追加节点后重打包。卸载前备份节点数据，执行 `sudo bash uninstall.sh --dry-run` 预览。系统依赖、离线新建集群、证书验证及卸载见[包内说明](src/client/features/install/k3s/offline/README.md)。
 
 ### Docker 安装与配置
 

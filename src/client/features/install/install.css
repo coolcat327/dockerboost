@@ -29,3 +29,47 @@
 }
 
 @media (max-width:600px) { .install-actions { gap:8px; } }
+
+[data-panel="install"] .install-options { border:0; padding:0; min-width:0; grid-template-columns:minmax(0,1fr); }
+[data-panel="install"] .k3s-actions { max-width:28rem; margin-bottom:20px; }
+[data-panel="install"] .k3s-preview { margin-top:24px; }
+[data-panel="install"] .k3s-preview code { white-space:pre-wrap; max-height:22rem; overflow:auto; }
+[data-panel="install"] .k3s-preview span { overflow-wrap:anywhere; }
+@container workspace (min-width:33.75rem) {
+  [data-panel="install"] .install-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@container workspace (min-width:57.5rem) {
+  [data-panel="install"] .install-options { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+[data-panel="install"] .k3s-nodes { grid-column:1/-1; display:grid; min-width:0; gap:9px; }
+[data-panel="install"] .k3s-nodes textarea {
+  width:100%; min-width:0; padding:12px 16px; resize:vertical;
+  border:1px solid var(--control-line); border-radius:10px; background:var(--inset);
+  color:var(--ink); font:500 1rem/1.6 'DM Mono',monospace;
+}
+[data-panel="install"] .k3s-nodes textarea:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
+[data-panel="install"] .k3s-nodes p { margin:0; color:var(--muted); font-size:.875rem; }
+[data-panel="install"] .k3s-nodes .has-error { color:var(--error); }
+[data-panel="install"] .k3s-nodes [data-add-group] { justify-self:start; }
+[data-panel="install"] :is(.k3s-group-list,.k3s-group,.k3s-inventory,.k3s-inventory > div) {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0;
+}
+[data-panel="install"] .k3s-group { align-items:end; padding:12px 0; border-top:1px solid var(--line); }
+[data-panel="install"] .k3s-inventory { margin-top:12px; }
+[data-panel="install"] .k3s-inventory textarea { resize:none; height:11rem; overflow:auto; }
+@container workspace (min-width:33.75rem) {
+  [data-panel="install"] .k3s-group { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:span 2; }
+}
+@container workspace (min-width:47.5rem) {
+  [data-panel="install"] .k3s-inventory { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  [data-panel="install"] .k3s-group { grid-template-columns:1.4fr 1.3fr 1fr 2.3fr auto; }
+  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:auto; }
+}
+
+[data-panel="install"] .docker-settings summary { cursor:pointer; color:var(--ink); font-weight:700; padding:10px 0; }
+[data-panel="install"] .docker-settings fieldset { margin:12px 0 0; }
+[data-panel="install"] #docker-error { color:var(--error); margin-top:10px; }
+@container workspace (min-width:57.5rem) {
+  [data-panel="install"] .docker-mirrors { grid-column:span 2; }
+}

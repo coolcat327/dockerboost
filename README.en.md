@@ -20,7 +20,7 @@ DockerBoost is a Docker toolkit for Cloudflare Workers and EdgeOne Pages. Genera
 
 | Tab | What it does |
 | --- | --- |
-| Install | Generate an online install command or download an offline bundle with Docker and Compose |
+| Install | Install Docker online or download an offline bundle for Docker + Compose or K3s with node settings |
 | Setup | Generate registry mirror settings, backup commands, and recovery commands |
 | Pull | Generate pull and tag commands by platform, including for image lists and Compose files |
 | Download | Download image TARs in the browser or terminal. Both support batches, and the browser has stop and retry controls |
@@ -38,7 +38,7 @@ Compare the traditional workflow on the left (amber) with DockerBoost on the rig
 ### 01. Install Docker and Compose offline
 
 - **Traditional workflow** Download Docker and Compose separately, check the target architecture, copy the files, and configure the systemd service.
-- **DockerBoost** Pick an architecture and Docker version. Download one bundle with Docker, Compose, checksums, and an installer. Copy it to the target Linux machine, unpack it, and follow the included instructions.
+- **DockerBoost** Pick an architecture and Docker version. Optionally set the data directory, registry mirrors, log rotation and live-restore. Download one bundle with Docker, Compose, checksums, and an installer. After extracting it on the target Linux machine, you can still edit `daemon.json` before the first installation.
 
 <p align="center">
   <a href="docs/assets/workflow-demos/offline-docker-install-traditional-en.gif"><img src="docs/assets/workflow-demos/offline-docker-install-traditional-en.gif" width="49%" alt="Traditional workflow — Find Docker and Compose binaries separately, check the architecture, then copy the binaries and configure systemd" /></a>
@@ -87,6 +87,12 @@ The clips simplify the interface. See the next section for the requirements that
 - **Browser downloads** Use a browser with OPFS support and enough disk space. Batch exports may prompt you to allow multiple downloads.
 - **Terminal downloads** The scripts require `sh`, `curl`, `jq`, `tar`, and other common tools. Offline installation bundles also require `sha256sum`. Scripts remove temporary files on normal exit, failure, or catchable interruption.
 - **Compose input** Run `docker compose config` first to expand variables and multiple files. The importer reads images and platforms. Handle `build` in your local Docker workflow.
+
+### Offline K3s installation
+
+Under **Install → K3s**, choose a release and architecture (ARM64 by default). Enter IP ranges by role or custom name group, preview node numbering starting at 001, and configure the VIP, networks, components and snapshot policy. Defaults are three schedulable servers and one agent with embedded etcd and containerd. **Download once per cluster** and securely distribute the same TAR to all nodes. Each new download generates a different token locally.
+
+Extract the archive, enter `k3s-offline/` and review `cluster.conf` and `nodes.conf`. Run `sudo bash install.sh` on the first server, then the remaining servers and finally agents. After installation, optionally match the Linux hostname to the node name, or run `sudo bash set-hostname.sh` later. Run `bash package.sh` to create, copy, validate and package multiple cluster configurations offline. To expand, retain the original token and append nodes before repacking. Before uninstalling, back up node data and preview the operation with `sudo bash uninstall.sh --dry-run`. See the [bundled guide](src/client/features/install/k3s/offline/README.md) for prerequisites, offline cluster creation, certificate checks and removal.
 
 ### Docker installation and configuration
 

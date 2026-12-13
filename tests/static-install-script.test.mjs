@@ -1,3 +1,4 @@
+import { dockerDir, toolkit } from './docker-kit.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
@@ -5,24 +6,26 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-test('static installer helper downloads a plan and produces a verifiable bundle', async () => {
+test('static installer helper downloads the static toolkit and produces a verifiable bundle', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dockerboost-static-install-'));
   try {
     await mkdir(join(dir, 'bin'));
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs'); const a=process.argv.slice(2), out=a[a.indexOf('-o')+1], url=a.at(-1);
 fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');
-if (url.endsWith('/plan')) fs.writeFileSync(out, JSON.stringify({files:Object.fromEntries(['readme.md','daemon.json','docker.service','install_docker.sh','uninstall_docker.sh'].map(x=>[x,'content\\n']))}));
+if (url.endsWith('/docker-toolkit.json')) fs.writeFileSync(out, JSON.stringify(${JSON.stringify(toolkit)}));
 else fs.writeFileSync(out,'asset');
 `, {mode: 0o755});
     const helper = join(dir, '.download-docker.sh');
-    await writeFile(helper, await readFile(resolve('public/download-docker.sh')));
-    const result = spawnSync('sh', [helper, 'https://example.com', 'x86_64', '28.1.1', '2.35.1', 'build'], {cwd:dir, encoding:'utf8', env:{...process.env, PATH:`${join(dir,'bin')}:${process.env.PATH}`, LOG:join(dir,'log')}});
+    await writeFile(helper, await readFile(resolve(dockerDir, 'download.sh')));
+    const result = spawnSync('sh', [helper, 'https://example.com', 'x86_64', '28.1.1', '2.35.1', 'build', '{"data-root":"/srv/docker"}'], {cwd:dir, encoding:'utf8', env:{...process.env, PATH:`${join(dir,'bin')}:${process.env.PATH}`, TZ:'Asia/Shanghai', LOG:join(dir,'log')}});
     assert.equal(result.status, 0, result.stderr);
     const name = 'docker-offline-x86_64-docker-28.1.1-compose-2.35.1';
     assert.equal(spawnSync('tar', ['-xf', `${name}.tar`], {cwd:dir}).status, 0);
     assert.equal(spawnSync('sha256sum', ['-c', 'SHA256SUMS'], {cwd:join(dir,name)}).status, 0);
-    assert.equal(await readFile(join(dir,name,'readme.md'),'utf8'), 'content\n');
+    assert.equal(await readFile(join(dir,name,'readme.md'),'utf8'), toolkit['readme.md']);
+    assert.equal(JSON.parse(await readFile(join(dir,name,'daemon.json')))['data-root'], '/srv/docker');
+    assert.match(await readFile(join(dir,name,'dist-info.txt'),'utf8'), /source=terminal\npacked_at=.+\+08:00\ntimezone=.+/);
     const requests = (await readFile(join(dir,'log'),'utf8')).trim().split('\n').map(JSON.parse);
     assert.ok(requests.every(args => !args.at(-1).includes('/script')));
     assert.ok(requests.filter(args => args.at(-1).endsWith('/asset')).every(args => args.includes('-fsSL') && args.includes('--retry')));
@@ -37,11 +40,11 @@ test('interactive download uses one progress bar and Ctrl+C stops the transfer',
   const dir = await mkdtemp(join(tmpdir(), 'dockerboost-install-interrupt-'));
   try {
     await mkdir(join(dir, 'bin'));
-    const helper = join(dir, 'download.sh');
-    await writeFile(helper, await readFile(resolve('public/download-docker.sh')));
+    const helper = join(dir, '.download-docker.sh');
+    await writeFile(helper, await readFile(resolve(dockerDir, 'download.sh')));
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs'); const a=process.argv.slice(2), out=a[a.indexOf('-o')+1], url=a.at(-1);
-if (url.endsWith('/plan')) fs.writeFileSync(out, JSON.stringify({files:Object.fromEntries(['readme.md','daemon.json','docker.service','install_docker.sh','uninstall_docker.sh'].map(x=>[x,'content\\n']))}));
+if (url.endsWith('/docker-toolkit.json')) fs.writeFileSync(out, JSON.stringify(${JSON.stringify(toolkit)}));
 else { fs.writeFileSync(process.env.MARKER, JSON.stringify({pid:process.pid,args:a})); setInterval(()=>{},1000); }
 `, {mode:0o755});
     const python = `import os, pty, signal, time, json
@@ -69,7 +72,7 @@ else: os.kill(data['pid'], signal.SIGKILL); raise Exception('curl remained runni
     const result = spawnSync('python3', ['-c', python], {cwd:dir, encoding:'utf8', timeout:12000, env:{...process.env, PATH:`${join(dir,'bin')}:${process.env.PATH}`, HELPER:helper, MARKER:join(dir,'marker')}});
     assert.equal(result.status, 0, result.stderr);
     const files = await readdir(dir);
-    assert.ok(!files.includes('download.sh'));
+    assert.ok(!files.includes('.download-docker.sh'));
     assert.ok(!files.some(name => name.startsWith('.dockerboost-install.')));
     assert.ok(!files.some(name => name.endsWith('.tar')));
   } finally { await rm(dir, {recursive:true, force:true}); }

@@ -1,12 +1,9 @@
-import { installState } from './install-state';
-
-export function offlineUninstaller(): string {
-  return `#!/bin/sh
+#!/bin/sh
 # Only uninstall an installation recorded by the paired offline installer.
 set -eu
 fail() { echo "错误: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail '当前用户权限不足，卸载 Docker 需要管理员权限。请切换到 root 用户后执行 sh uninstall_docker.sh，或使用 sudo sh uninstall_docker.sh。'
-${installState}
+. "$(dirname -- "$0")/scripts/common.sh"
 if ! exists "$state"; then
   echo '没有对应的安装记录，无需卸载；未修改现有 Docker。'
   exit 0
@@ -63,5 +60,3 @@ for directory in /etc/docker /usr/local/lib/docker/cli-plugins /usr/local/lib/do
 done
 rm -rf -- "$state"
 echo '卸载完成，已保留配置备份。'
-`;
-}

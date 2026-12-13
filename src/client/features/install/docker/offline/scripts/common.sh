@@ -1,5 +1,3 @@
-// Shared only by the paired offline lifecycle scripts. Never source state as shell code.
-export const installState = String.raw`
 bundle_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 cd -- "$bundle_dir"
 state=$bundle_dir/install-state
@@ -39,4 +37,3 @@ check_parents() {
     parent=$(dirname -- "$parent")
   done
 }
-`;

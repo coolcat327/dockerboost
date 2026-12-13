@@ -51,6 +51,28 @@ await cp(publicDir, assetDir, {
   },
 });
 
+// Only publish files explicitly included in each offline kit.
+const dockerDir = resolve(root, 'src/client/features/install/docker/offline');
+const dockerKit = {};
+for (const name of ['readme.md', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'scripts/common.sh']) {
+  dockerKit[name] = await readFile(resolve(dockerDir, name), 'utf8');
+}
+await writeFile(resolve(assetDir, 'docker-toolkit.json'), JSON.stringify(dockerKit));
+await cp(resolve(dockerDir, 'download.sh'), resolve(assetDir, 'download-docker.sh'));
+
+const toolkit = {};
+for (const name of [
+  'README.md', 'install.sh', 'server_install.sh', 'agent_install.sh', 'uninstall.sh', 'nodes.sh', 'set-hostname.sh', 'package.sh',
+  'scripts/common.sh',
+  'templates/cluster.conf.example', 'templates/nodes.conf.example'
+]) {
+  toolkit[name] = await readFile(resolve(root, 'src/client/features/install/k3s/offline', name), 'utf8');
+}
+if (!/^K3S_TOKEN=$/m.test(toolkit['templates/cluster.conf.example']) || /^K3S_TOKEN=.+$/m.test(toolkit['templates/cluster.conf.example'])) {
+  throw new Error('Leave K3S_TOKEN empty in cluster.conf.example');
+}
+await writeFile(resolve(assetDir, 'k3s-toolkit.json'), JSON.stringify(toolkit));
+
 const buildOptions = {
   absWorkingDir: root,
   outdir: assetDir,

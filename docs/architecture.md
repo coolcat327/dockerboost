@@ -17,6 +17,7 @@
 | `src/client/bootstrap.js` | 轻量启动入口，优先准备 Hero 入场首帧，再动态加载工具区入口 |
 | `src/client/app.js` | 原生 JavaScript 页面入口，管理初始化、语言与标签切换 |
 | `src/client/features/` | 页面功能：install（安装）、setup（配置）、pull（拉取）、download（下载）、convert（转换）、manual（手册） |
+| `src/client/features/install/`、`src/api/routes/install/` | 各自的 index 组合 docker 与 k3s 子目录。前端共用 download.js 执行下载归档，后端共用 upstream.ts 请求发布资源 |
 | `src/client/common/` | 前端复用能力，例如镜像选择、语言、浏览器下载任务与文件写入 |
 | `src/client/styles/` | 页面与共用样式，由 index.css 统一导入；功能专属样式留在 features 对应目录 |
 | `src/api/app.ts` | 共用 Hono 应用，挂载业务路由并统一处理错误 |

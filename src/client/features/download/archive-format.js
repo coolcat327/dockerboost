@@ -51,9 +51,9 @@ export async function writeArchive(writable, entries, { signal } = {}) {
   }), { signal });
   const produce = (async () => {
     try {
-      for (const [name, data] of entries) {
+      for (const [name, data, mode = 0o644] of entries) {
         signal?.throwIfAborted();
-        const body = controller.add({ name, size: data.size ?? data.byteLength, type: 'file', mode: 0o644 });
+        const body = controller.add({ name, size: data.size ?? data.byteLength, type: 'file', mode });
         if (data.stream) await data.stream().pipeTo(body, { signal });
         else {
           const writer = body.getWriter();

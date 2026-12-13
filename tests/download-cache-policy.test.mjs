@@ -15,7 +15,7 @@ test('download cache keys differ by version and preserve source and selected ver
 
 test('download URLs use the embedded build version without a version lookup', t => {
   t.mock.method(globalThis, 'fetch', () => { assert.fail('version selection must not fetch'); });
-  const url = new URL(downloadRequestUrl('/api/install/plan?docker=28.1.1'), 'https://example.com');
+  const url = new URL(downloadRequestUrl('/api/install/asset?docker=28.1.1'), 'https://example.com');
   assert.equal(url.searchParams.get('version'), buildVersion);
   assert.equal(url.searchParams.get('docker'), '28.1.1');
 });

@@ -1,3 +1,4 @@
+import { toolkit } from './docker-kit.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { feature } from '../src/client/features/install/index.js';
@@ -76,7 +77,7 @@ test('installation can stop a pending request, clean its task and download again
     assert.notEqual(url, '/version.json', 'downloads use their embedded release version');
     if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], compose: '2.35.1' });
     if (progressMode) {
-      if (url.includes('/plan')) return Response.json({ files: {} });
+      if (url.endsWith('/docker-toolkit.json')) return Response.json(toolkit);
       const size = url.includes('kind=docker') ? 1048576 : 2097152;
       return new Response(new Uint8Array(size), { headers: { 'content-length': String(size) } });
     }
@@ -184,13 +185,16 @@ test('browser bundle keeps every file under one folder with working relative che
   t.mock.method(globalThis, 'setTimeout', callback => { timers.push(callback); return 0; });
   t.mock.method(globalThis, 'fetch', async url => {
     if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], compose: '2.35.1' });
-    if (url.includes('/plan')) return Response.json({ files: { 'readme.md': 'guide', 'install_docker.sh': '#!/bin/sh\n', 'uninstall_docker.sh': '#!/bin/sh\n' } });
+    if (url.endsWith('/docker-toolkit.json')) return Response.json(toolkit);
     const bytes = url.includes('kind=docker') ? new Uint8Array([1, 2, 3]) : new Uint8Array([4, 5]);
     return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
   });
   feature.init({ panel });
   await panel.querySelector('#install-arch').listeners.change();
   await new Promise(resolve => setImmediate(resolve));
+  panel.querySelector('#docker-root').value = '/srv/docker';
+  panel.querySelector('#docker-settings').listeners.input();
+  assert.match(panel.querySelector('#install-command').textContent, /srv\/docker/);
   await panel.querySelector('#install-download').listeners.click();
   assert.ok(saved, panel.querySelector('#install-status').textContent);
   const archive = Buffer.from(await saved.arrayBuffer());
@@ -203,6 +207,10 @@ test('browser bundle keeps every file under one folder with working relative che
     assert.equal(result.status, 0, result.stderr.toString());
     return result.stdout;
   };
+  assert.equal(JSON.parse(extract('daemon.json'))['data-root'], '/srv/docker');
+  assert.doesNotMatch(extract('SHA256SUMS').toString(), /daemon.json/);
+  assert.match(extract('dist-info.txt').toString(), /source=web/);
+  assert.equal(extract('scripts/common.sh').toString(), toolkit['scripts/common.sh']);
   for (const line of extract('SHA256SUMS').toString().trim().split('\n')) {
     const [hash, name] = line.split('  ');
     assert.equal(createHash('sha256').update(extract(name)).digest('hex'), hash);

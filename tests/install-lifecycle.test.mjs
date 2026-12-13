@@ -4,10 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, access, realpath, symlink, ren
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { build } from 'esbuild';
-const { outputFiles } = await build({ stdin: { contents: "export * from './src/api/routes/install/bundle'", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm' });
-const { installFiles } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
-
+import { installFiles } from './docker-kit.mjs';
 async function fixture(t) {
   const temp = await realpath(await mkdtemp(join(tmpdir(), 'dockerboost-lifecycle-')));
   t.after(() => rm(temp, { recursive: true, force: true }));
@@ -36,14 +33,15 @@ esac`);
   for (const name of ['docker', 'dockerd', 'docker-proxy', 'containerd', 'runc']) await exe(join(temp, 'docker', name), name === 'docker' ? 'if [ "$1" = --host ]; then shift 2; fi; if [ "$1" = ps ]; then [ "${DOCKER_PS_FAIL:-}" != yes ] || exit 1; [ "${RUNNING_CONTAINERS:-}" != yes ] || echo container-id; exit 0; fi; echo Docker-test' : name === 'dockerd' ? 'if [ "$1" = --validate ] && [ "${FAIL_VALIDATE:-}" = yes ]; then exit 1; fi; echo Docker-test' : 'echo Docker-test');
   await exe(join(temp, 'docker-compose'), 'echo Compose-test');
   assert.equal(spawnSync('tar', ['-czf', 'docker-29.9.0.tgz', 'docker'], { cwd: temp }).status, 0);
-  const files = installFiles('x86_64', '29.9.0', '5.6.0', 'https://example.com');
+  const files = installFiles('x86_64', '29.9.0', '5.6.0');
+  await mkdir(join(temp, 'scripts'));
   for (const [name, data] of Object.entries(files)) {
-    // Exercise real generated scripts and real filesystem operations in an isolated root.
+    // Exercise the packaged scripts and real filesystem operations in an isolated root.
     const script = data.replace(/\/(?:usr|etc|var|run)(?=[/\s"';]|$)/g, match => `${root}${match}`);
     await writeFile(join(temp, name), script);
   }
   const run = (name, extra = {}, cwd = temp) => spawnSync('/bin/sh', [name], {
-    cwd, input: '\n\n\n\n\n', encoding: 'utf8',
+    cwd, input: '', encoding: 'utf8',
     env: { ...process.env, PATH: `${bin}:${root}/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin`, TEST_ROOT: root, ...extra }
   });
   return { temp, root, run, install: extra => run('install_docker.sh', extra), uninstall: () => run('uninstall_docker.sh') };
@@ -239,4 +237,19 @@ test('both scripts resolve local records and backups from their own folder when 
   await absent(join(f.temp, '.offline-install.lock'));
   await access(join(f.temp, 'daemon.json.bak'));
   assert.equal(await readFile(join(f.root, 'var/lib/docker/user-data'), 'utf8'), 'retain');
+});
+
+test('offline edits are installed unchanged and invalid metadata stops before installation', async t => {
+  const f = await fixture(t);
+  const path = join(f.temp, 'dist-info.txt');
+  const info = await readFile(path, 'utf8');
+  await writeFile(path, info.replace('29.9.0', '$(touch injected)'));
+  assert.notEqual(f.install().status, 0);
+  await absent(join(f.temp, 'injected'));
+  await absent(join(f.root, 'usr/bin/docker'));
+  await writeFile(path, info);
+  const config = JSON.stringify({ 'data-root': '/data/docker', 'live-restore': false });
+  await writeFile(join(f.temp, 'daemon.json'), config);
+  success(f.install());
+  assert.equal(await readFile(join(f.root, 'etc/docker/daemon.json'), 'utf8'), config);
 });
