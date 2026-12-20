@@ -438,3 +438,70 @@ test('package management recovers from invalid selections, refuses overwrites an
   assert.notEqual(check.status, 0);
   assert.match(check.stderr, /官方 SHA-256/);
 });
+
+test('K3s editor is usable before catalog, after errors and across refreshes', async t => {
+  const { initK3s } = await import('../src/client/features/install/k3s/index.js');
+  const elements = new Map();
+  function get(selector) {
+    if (!elements.has(selector)) elements.set(selector, {
+      dataset: {}, style: {}, classList: { toggle() {} }, listeners: {}, children: [],
+      addEventListener(type, fn) { this.listeners[type] = fn; },
+      querySelector: get, querySelectorAll: () => [],
+      setAttribute() {}, removeAttribute() {}, setCustomValidity() {},
+      replaceChildren(...items) { this.children = this.options = items; this.value = items[0]?.value || ''; },
+      append(item) { this.children.push(item); }
+    });
+    return elements.get(selector);
+  }
+  const fields = Object.fromEntries(Object.entries(options).map(([name, value]) =>
+    [name, { ...get(name), name, value: name === 'arch' ? value : '' }]));
+  get('form').elements = fields;
+  get('form').querySelectorAll = () => Object.values(fields);
+  const globals = {
+    __K3S_EDITOR__: { templates: toolkit, files: Object.keys(toolkit) },
+    Option: class { constructor(text, value) { this.textContent = text; this.value = value; } },
+    document: { createElement() {
+      const inputs = ['role', 'group', 'start', 'addresses'].map(key =>
+        ({ ...get(key), dataset: { key }, previousElementSibling: {} }));
+      return { querySelectorAll: () => inputs, querySelector: get };
+    } }
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key]);
+    globalThis[key] = value;
+  }
+  const pending = Promise.withResolvers();
+  const requests = t.mock.method(globalThis, 'fetch', () => pending.promise);
+  const ui = initK3s(get('panel'));
+  ui.setLanguage(false);
+  assert.equal(requests.mock.callCount(), 1);
+  assert.match(requests.mock.calls[0].arguments[0], /k3s\/catalog/);
+  assert.equal(get('.k3s-group-list').children.length, 3);
+  assert.equal(fields.nodes.value, defaults.nodes);
+  assert.match(get('[data-node-preview]').value, /k3s-agent-001/);
+  assert.ok(!get('fieldset').disabled);
+  assert.ok(get('[type=submit]').disabled);
+  fields.dir.value = '/data/edited';
+  get('form').listeners.input();
+  assert.match(get('[aria-labelledby=k3s-config]').textContent, /data\/edited/);
+  pending.resolve(new Response(null, { status: 503 }));
+  await new Promise(resolve => setImmediate(resolve));
+  const reload = get('[data-label=reload]');
+  assert.ok(!reload.disabled && !get('fieldset').disabled);
+  assert.ok(fields.release.disabled);
+  ui.setLanguage(true);
+  assert.match(fields.release.options[0].textContent, /Refresh/);
+  let versions = ['bad'];
+  requests.mock.mockImplementation(async () => Response.json({ versions }));
+  await reload.listeners.click();
+  assert.ok(get('[type=submit]').disabled);
+  versions = ['v1.37.3+k3s1', 'v1.36.4+k3s2'];
+  await reload.listeners.click();
+  assert.equal(fields.release.value, versions[0]);
+  fields.release.value = versions[1];
+  await reload.listeners.click();
+  assert.equal(fields.release.value, versions[1]);
+  assert.equal(fields.dir.value, '/data/edited');
+  assert.ok(!get('[type=submit]').disabled);
+});

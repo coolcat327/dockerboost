@@ -85,6 +85,14 @@ const buildOptions = {
 };
 const result = await build({
   ...buildOptions,
+  define: {
+    ...buildOptions.define,
+    // The editor needs only the two templates and the file list before download.
+    __K3S_EDITOR__: JSON.stringify({
+      templates: Object.fromEntries(Object.entries(toolkit).filter(([name]) => name.startsWith('templates/'))),
+      files: Object.keys(toolkit),
+    }),
+  },
   entryPoints: {
     'tools.bundle': 'src/client/app.js',
     app: 'src/client/styles/index.css',

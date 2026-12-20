@@ -32,9 +32,11 @@ export function configuration(toolkit, options, token = '******') {
   };
 }
 
+export const validRelease = value => typeof value === 'string' && /^v1\.\d+\.\d+\+k3s\d+$/.test(value);
+
 export function bundlePlan(options) {
   const { arch, release } = options;
-  if (!['amd64', 'arm64'].includes(arch) || !/^v1\.\d+\.\d+\+k3s\d+$/.test(release)) throw new Error('Invalid K3s release');
+  if (!['amd64', 'arm64'].includes(arch) || !validRelease(release)) throw new Error('Invalid K3s release');
   const binary = arch === 'amd64' ? 'k3s' : 'k3s-arm64';
   const images = `k3s-airgap-images-${arch}.tar.zst`;
   const sums = `sha256sum-${arch}.txt`;

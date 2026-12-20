@@ -1,7 +1,7 @@
 import { expandNodes, nextSerial } from './nodes.js';
 
 const labels = {
-  role: ['角色', 'Role'], group: ['名称分组', 'Name group'], start: ['起始编号', 'Start at'],
+  role: ['安装角色', 'Install role'], group: ['名称分组', 'Name group'], start: ['起始编号', 'Start at'],
   addresses: ['IPv4 或 IP 段', 'IPv4 or ranges'], remove: ['移除', 'Remove'],
   add: ['添加分组', 'Add group'], preview: ['展开预览', 'Expanded nodes'],
   help: ['名称为 k3s-分组-编号。用逗号连接多个地址或范围，如 192.168.10.21-30,192.168.10.35。首台 Server 只填一个地址。',
@@ -22,8 +22,13 @@ export function bindGroups(root, source) {
   let id = 0, english = false;
 
   function translate() {
+    let index = 0;
     root.querySelectorAll('[data-group-label]').forEach(el => {
       el.textContent = labels[el.dataset.groupLabel][Number(english)];
+      if (el.dataset.groupLabel === 'remove') {
+        index++;
+        el.setAttribute('aria-label', english ? `Remove group ${index}` : `移除第 ${index} 个分组`);
+      }
     });
   }
 
@@ -67,6 +72,7 @@ export function bindGroups(root, source) {
     });
     row.querySelector('button').addEventListener('click', () => {
       row.remove();
+      translate();
       sync();
       add.focus();
     });

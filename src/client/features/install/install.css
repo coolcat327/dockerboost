@@ -8,68 +8,121 @@
 .install-card a { color:var(--cyan); text-decoration:none; }
 .install-card a:hover { text-decoration:underline; }
 .install-fields { display: grid; grid-template-columns: minmax(0, 1fr); align-items:end; gap:18px; margin:30px 0 24px; }
-.install-fields label { display:block; margin:0; color:var(--ink); font-size:0.9375rem; font-weight:700; line-height:1.5; }
+.install-fields label, .k3s-nodes label { display:block; margin:0; color:var(--ink); font-size:0.9375rem; font-weight:700; line-height:1.5; }
 .install-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0; min-width:0; }
-.install-actions button { width:100%; padding-inline:10px; }
+.install-actions button { width:100%; padding-inline:10px; white-space:normal; }
 
-.install-package-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; }
+.install-package-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:24px; }
 .install-package-grid .command-block { min-width:0; margin-top:0; }
 #install-package-name { overflow-wrap:anywhere; }
 #install-package-tree { white-space:pre; overflow-x:auto; }
-@media (max-width:800px) { .install-package-grid { grid-template-columns:1fr; } }
 
-
-@container workspace (min-width:33.75rem) {
-  .install-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .install-actions { grid-column:1 / -1;gap:18px; }
+/* Installation settings share the workspace controls and keyboard focus styles. */
+[data-panel="install"] fieldset { min-width:0; margin:0; padding:0; border:0; }
+[data-panel="install"] fieldset .install-fields { margin:0; }
+[data-panel="install"] .install-card h3 {
+  display:flex; align-items:center; gap:10px; margin-bottom:14px;
 }
-@container workspace (min-width:57.5rem) {
-  .install-fields { grid-template-columns:repeat(2,minmax(0,1fr)) 280px; }
-  .install-actions { grid-column:auto;gap:12px; }
+[data-panel="install"] .install-card h3::before {
+  content:''; width:3px; height:1em; border-radius:2px; background:var(--cyan);
 }
-
-@media (max-width:600px) { .install-actions { gap:8px; } }
-
-[data-panel="install"] .install-options { border:0; padding:0; min-width:0; grid-template-columns:minmax(0,1fr); }
-[data-panel="install"] .k3s-actions { max-width:28rem; margin-bottom:20px; }
+[data-panel="install"] .docker-settings {
+  background:var(--surface); border:1px solid var(--line); border-radius:12px;
+}
+[data-panel="install"] .docker-settings summary {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:14px 18px; cursor:pointer; list-style:none; font-weight:700; border-radius:inherit;
+}
+[data-panel="install"] summary::-webkit-details-marker { display:none; }
+[data-panel="install"] summary::after {
+  content:''; flex:none; width:8px; height:8px; border:solid var(--cyan); border-width:0 2px 2px 0;
+  transform:translateY(-2px) rotate(45deg);
+}
+[data-panel="install"] details[open] summary::after { transform:translateY(2px) rotate(225deg); }
+[data-panel="install"] .docker-settings summary:hover { background:var(--accent-soft); }
+[data-panel="install"] .docker-settings fieldset { padding:18px; border-top:1px solid var(--line); }
+[data-panel="install"] #docker-error { color:var(--error); margin-top:10px; }
+[data-panel="install"] .k3s-base-header {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;
+}
+[data-panel="install"] .k3s-base-header h3 { margin:0; }
+[data-panel="install"] .k3s-settings > h3,
+[data-panel="install"] .k3s-nodes { margin-top:24px; padding-top:22px; border-top:1px solid var(--line); }
+[data-panel="install"] .k3s-settings { padding-bottom:24px; }
+[data-panel="install"] .k3s-nodes p { margin:0; color:var(--muted); font-size:.875rem; line-height:1.7; }
+[data-panel="install"] .k3s-nodes .has-error { color:var(--error); }
+[data-panel="install"] .k3s-group-list:not(:empty) {
+  margin-top:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface);
+}
+[data-panel="install"] .k3s-group {
+  display:grid; grid-template-columns:minmax(0,1fr); align-items:end; gap:14px; padding:16px;
+}
+[data-panel="install"] .k3s-group + .k3s-group { border-top:1px solid var(--line); }
+[data-panel="install"] .k3s-group-footer {
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; margin:14px 0;
+}
+[data-panel="install"] :is(.k3s-base-header,.k3s-nodes) .generate-button {
+  min-height:2.75rem; padding:9px 14px; gap:7px; font-size:.875rem; border-radius:8px;
+}
+[data-panel="install"] .k3s-nodes .generate-button::before {
+  width:14px; height:14px; flex-basis:14px;
+  background:linear-gradient(currentColor,currentColor) center / 100% 2px no-repeat;
+}
+[data-panel="install"] .k3s-nodes [data-add-group] { border-color:var(--focus-line); color:var(--cyan); background:var(--accent-soft); }
+[data-panel="install"] .k3s-nodes [data-add-group]::before {
+  background:linear-gradient(currentColor,currentColor) center / 100% 2px no-repeat,
+             linear-gradient(currentColor,currentColor) center / 2px 100% no-repeat;
+}
+[data-panel="install"] .k3s-group button { color:var(--muted); }
+[data-panel="install"] .k3s-group button:is(:hover,:focus-visible):enabled {
+  border-color:var(--error); color:var(--error); background:var(--surface-2);
+}
+[data-panel="install"] .k3s-group :is(input,select) { min-height:2.75rem; padding-inline-start:12px; }
+[data-panel="install"] .k3s-group select { background-position:calc(100% - 19px) center,calc(100% - 14px) center; }
+[data-panel="install"] :where(.k3s-inventory,.k3s-inventory > div) {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0;
+}
+[data-panel="install"] .k3s-inventory { gap:18px; margin-top:20px; }
+[data-panel="install"] .k3s-inventory textarea {
+  width:100%; min-width:0; height:9rem; overflow:auto; padding:12px 14px; resize:vertical;
+  border:1px solid var(--control-line); border-radius:10px; background:var(--inset);
+  color:var(--ink); font:500 .875rem/1.7 'DM Mono',monospace;
+}
+[data-panel="install"] .k3s-inventory textarea:read-only { color:var(--muted); background:var(--surface); border-color:var(--line); }
+[data-panel="install"] .k3s-inventory textarea:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
+[data-panel="install"] .k3s-actions { grid-template-columns:minmax(0,1fr); max-width:18rem; margin-bottom:20px; }
 [data-panel="install"] .k3s-preview { margin-top:24px; }
 [data-panel="install"] .k3s-preview code { white-space:pre-wrap; max-height:22rem; overflow:auto; }
 [data-panel="install"] .k3s-preview span { overflow-wrap:anywhere; }
+
+@container workspace (max-width:30rem) {
+  [data-panel="install"] .k3s-actions { max-width:none; }
+  [data-panel="install"] .install-actions { gap:8px; }
+}
+@container workspace (width < 33.75rem) {
+  [data-panel="install"] .k3s-group { grid-template-columns:minmax(0,1fr) minmax(0,1fr); padding:12px; gap:12px; }
+  [data-panel="install"] .k3s-group > :is(:first-child,:nth-child(4),button) { grid-column:1 / -1; }
+}
 @container workspace (min-width:33.75rem) {
-  [data-panel="install"] .install-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
-}
-@container workspace (min-width:57.5rem) {
-  [data-panel="install"] .install-options { grid-template-columns:repeat(3,minmax(0,1fr)); }
-}
-[data-panel="install"] .k3s-nodes { grid-column:1/-1; display:grid; min-width:0; gap:9px; }
-[data-panel="install"] .k3s-nodes textarea {
-  width:100%; min-width:0; padding:12px 16px; resize:vertical;
-  border:1px solid var(--control-line); border-radius:10px; background:var(--inset);
-  color:var(--ink); font:500 1rem/1.6 'DM Mono',monospace;
-}
-[data-panel="install"] .k3s-nodes textarea:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
-[data-panel="install"] .k3s-nodes p { margin:0; color:var(--muted); font-size:.875rem; }
-[data-panel="install"] .k3s-nodes .has-error { color:var(--error); }
-[data-panel="install"] .k3s-nodes [data-add-group] { justify-self:start; }
-[data-panel="install"] :is(.k3s-group-list,.k3s-group,.k3s-inventory,.k3s-inventory > div) {
-  display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0;
-}
-[data-panel="install"] .k3s-group { align-items:end; padding:12px 0; border-top:1px solid var(--line); }
-[data-panel="install"] .k3s-inventory { margin-top:12px; }
-[data-panel="install"] .k3s-inventory textarea { resize:none; height:11rem; overflow:auto; }
-@container workspace (min-width:33.75rem) {
+  .install-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .install-actions { grid-column:1 / -1; gap:18px; }
+  [data-panel="install"] .install-options > :last-child { grid-column:1 / -1; }
   [data-panel="install"] .k3s-group { grid-template-columns:repeat(3,minmax(0,1fr)); }
   [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:span 2; }
 }
 @container workspace (min-width:47.5rem) {
-  [data-panel="install"] .k3s-inventory { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  [data-panel="install"] .k3s-group { grid-template-columns:1.4fr 1.3fr 1fr 2.3fr auto; }
-  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:auto; }
+  [data-panel="install"] :is(.install-package-grid,.k3s-inventory) { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
-
-[data-panel="install"] .docker-settings summary { cursor:pointer; color:var(--ink); font-weight:700; padding:10px 0; }
-[data-panel="install"] .docker-settings fieldset { margin:12px 0 0; }
-[data-panel="install"] #docker-error { color:var(--error); margin-top:10px; }
 @container workspace (min-width:57.5rem) {
+  .install-fields { grid-template-columns:repeat(2,minmax(0,1fr)) 17.5rem; }
+  .install-actions { grid-column:auto; gap:12px; }
+  [data-panel="install"] .install-options { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  [data-panel="install"] .install-options > :last-child { grid-column:auto; }
   [data-panel="install"] .docker-mirrors { grid-column:span 2; }
+  [data-panel="install"] .k3s-four { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  [data-panel="install"] .k3s-group { grid-template-columns:1.45fr 1.25fr 1fr 2.5fr 7rem; }
+  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:auto; }
+  [data-panel="install"] .k3s-group + .k3s-group label {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+  }
 }
