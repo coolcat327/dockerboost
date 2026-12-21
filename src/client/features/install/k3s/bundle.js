@@ -37,16 +37,16 @@ export const validRelease = value => typeof value === 'string' && /^v1\.\d+\.\d+
 export function bundlePlan(options) {
   const { arch, release } = options;
   if (!['amd64', 'arm64'].includes(arch) || !validRelease(release)) throw new Error('Invalid K3s release');
-  const binary = arch === 'amd64' ? 'k3s' : 'k3s-arm64';
-  const images = `k3s-airgap-images-${arch}.tar.zst`;
-  const sums = `sha256sum-${arch}.txt`;
+  const binary = arch === 'amd64' ? 'release/k3s' : 'release/k3s-arm64';
+  const images = `release/k3s-airgap-images-${arch}.tar.zst`;
+  const sums = `release/sha256sum-${arch}.txt`;
   const asset = (kind, name) => [downloadRequestUrl('/api/install/k3s/asset?' + new URLSearchParams({ arch, release, kind })), name];
   return {
     folder: 'k3s-offline',
     filename: `k3s-offline-${release}-${arch}.tar`,
     editable: ['cluster.conf', 'nodes.conf'],
     modes: { 'cluster.conf': 0o600 },
-    assets: [asset('checksums', sums), asset('installer', 'scripts/install-official.sh'), asset('binary', binary), asset('images', images)],
+    assets: [asset('checksums', sums), asset('installer', 'release/install-official.sh'), asset('binary', binary), asset('images', images)],
     async verify(entries, hashes) {
       const manifest = await entries.find(([name]) => name === sums)[1].text();
       const expected = new Map(manifest.trim().split(/\r?\n/).map(line => {
@@ -54,7 +54,7 @@ export function bundlePlan(options) {
         return [name, hash];
       }));
       for (const name of [binary, images]) {
-        if (!hashes.has(name) || hashes.get(name) !== expected.get(name)) throw new Error(`SHA-256 mismatch: ${name}`);
+        if (!hashes.has(name) || hashes.get(name) !== expected.get(name.slice(name.lastIndexOf('/') + 1))) throw new Error(`SHA-256 mismatch: ${name}`);
       }
     }
   };
@@ -67,7 +67,7 @@ export function createPlan(options, toolkit) {
   const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
   const files = {
     ...toolkit, ...configuration(toolkit, options, token),
-    VERSION: `${options.release} ${options.arch}\n`,
+    'release/VERSION': `${options.release} ${options.arch}\n`,
     'dist-info.txt': [
       'package=k3s-offline', 'source=web', ...packingTime(),
       `release=${options.release}`, `arch=${options.arch}`,

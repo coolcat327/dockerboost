@@ -132,7 +132,7 @@ export function initK3s(panel) {
     const plan = options.release && bundlePlan(options);
     $('#k3s-package').textContent = plan ? plan.filename : 'K3s';
     $('[aria-labelledby=k3s-package]').textContent = plan
-      ? [plan.folder + '/', ...plan.editable, ...files, 'VERSION', 'dist-info.txt',
+      ? [plan.folder + '/', ...plan.editable, ...files, 'release/VERSION', 'dist-info.txt',
           ...plan.assets.map(([, name]) => name), 'SHA256SUMS'].join('\n') : text[state];
     $('[aria-labelledby=k3s-config]').textContent = configuration(templates, options)['cluster.conf'];
     button.textContent = controller ? text.stop : text.download;

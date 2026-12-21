@@ -67,7 +67,7 @@ load_cluster() {
   CLUSTER_DNS="$((dns>>24)).$((dns>>16 & 255)).$((dns>>8 & 255)).$((dns & 255))"
 }
 
-declare -F load_nodes >/dev/null || source ./nodes.sh
+declare -F load_nodes >/dev/null || source ./scripts/nodes.sh
 
 load_config() {
   require awk
@@ -76,20 +76,22 @@ load_config() {
 }
 
 bundle_layout() {
-  [[ -s VERSION ]] || die "缺少 VERSION"
-  read -r RELEASE ARCH < VERSION
-  [[ $RELEASE =~ ^v1\.[0-9]+\.[0-9]+\+k3s[0-9]+$ ]] || die "VERSION 中的版本无效"
+  [[ -d release && ! -L release ]] || die "缺少或无效的 release 目录"
+  [[ -s release/VERSION && ! -L release/VERSION ]] || die "缺少或无效的 release/VERSION"
+  read -r RELEASE ARCH < release/VERSION
+  [[ $RELEASE =~ ^v1\.[0-9]+\.[0-9]+\+k3s[0-9]+$ ]] || die "release/VERSION 中的版本无效"
   [[ -d scripts && ! -L scripts ]] || die "缺少或无效的 scripts 目录"
   [[ -d templates && ! -L templates ]] || die "缺少或无效的 templates 目录"
   case $ARCH in
-    arm64) MACHINE=aarch64; BINARY=k3s-arm64 ;;
-    amd64) MACHINE=x86_64; BINARY=k3s ;;
+    arm64) MACHINE=aarch64; BINARY=release/k3s-arm64 ;;
+    amd64) MACHINE=x86_64; BINARY=release/k3s ;;
     *) die "不支持的包架构" ;;
   esac
-  IMAGES=k3s-airgap-images-$ARCH.tar.zst
-  FILES=(VERSION README.md install.sh server_install.sh agent_install.sh uninstall.sh nodes.sh set-hostname.sh package.sh
-    scripts/common.sh scripts/install-official.sh
-    templates/cluster.conf.example templates/nodes.conf.example "sha256sum-$ARCH.txt" "$BINARY" "$IMAGES")
+  IMAGES=release/k3s-airgap-images-$ARCH.tar.zst
+  FILES=(README.md install.sh uninstall.sh package.sh
+    scripts/common.sh scripts/server-install.sh scripts/agent-install.sh scripts/nodes.sh scripts/set-hostname.sh
+    templates/cluster.conf.example templates/nodes.conf.example
+    release/VERSION release/install-official.sh "release/sha256sum-$ARCH.txt" "$BINARY" "$IMAGES")
   local file manifest
   local required=("${FILES[@]}" dist-info.txt)
   for file in "${required[@]}" SHA256SUMS; do
@@ -201,7 +203,7 @@ install_node() {
   env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
     CATTLE_NEW_SIGNED_CERT_EXPIRATION_DAYS="$CERT_DAYS" INSTALL_K3S_SKIP_DOWNLOAD=true \
     INSTALL_K3S_SKIP_SELINUX_RPM=true INSTALL_K3S_BIN_DIR=/usr/local/bin \
-    sh ./scripts/install-official.sh "$mode" || die "官方安装脚本失败，请检查 journalctl -u $SERVICE"
+    sh ./release/install-official.sh "$mode" || die "官方安装脚本失败，请检查 journalctl -u $SERVICE"
   verify_install
 }
 
@@ -222,12 +224,12 @@ main() {
     [[ $answer == y || $answer == Y ]] || die "已取消"
   fi
   if [[ $expected == auto ]]; then
-    if [[ $ROLE == agent ]]; then source ./agent_install.sh; else source ./server_install.sh; fi
+    if [[ $ROLE == agent ]]; then source ./scripts/agent-install.sh; else source ./scripts/server-install.sh; fi
   fi
   run_role
   if [[ $yes == true ]]; then
-    echo "已保留原主机名。后续可执行 sudo bash set-hostname.sh 进行修改。"
+    echo "已保留原主机名。后续可执行 sudo bash scripts/set-hostname.sh 进行修改。"
   else
-    bash ./set-hostname.sh || warn "K3s 已安装，主机名设置未完成。可稍后执行 sudo bash set-hostname.sh 重试。"
+    bash ./scripts/set-hostname.sh || warn "K3s 已安装，主机名设置未完成。可稍后执行 sudo bash scripts/set-hostname.sh 重试。"
   fi
 }

@@ -140,7 +140,7 @@ select_node() {
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   set -e
-  cd -- "$(dirname -- "$0")"
+  cd -- "$(dirname -- "$0")/.."
   source ./scripts/common.sh
   load_config .
   addresses=''
@@ -150,6 +150,6 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     summary) node_summary ;;
     detect) local_addresses; list_nodes local; [[ -n $match ]] || die "本机匹配了 $matches 个节点" ;;
     expand) for i in "${!NAMES[@]}"; do printf '%s|%s|%s\n' "${NAMES[i]}" "${IPS[i]}" "${ROLES[i]}"; done ;;
-    *) die "用法：bash nodes.sh check|list|summary|detect|expand" ;;
+    *) die "用法：bash scripts/nodes.sh check|list|summary|detect|expand" ;;
   esac
 fi

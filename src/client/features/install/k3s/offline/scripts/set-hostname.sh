@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -e
-cd -- "$(dirname -- "$0")"
+cd -- "$(dirname -- "$0")/.."
 source ./scripts/common.sh
 
-(( EUID == 0 )) || die "请用 sudo bash set-hostname.sh 执行"
-(( $# == 0 )) || die "用法：sudo bash set-hostname.sh"
+(( EUID == 0 )) || die "请用 sudo bash scripts/set-hostname.sh 执行"
+(( $# == 0 )) || die "用法：sudo bash scripts/set-hostname.sh"
 record=/etc/rancher/k3s/dockerboost-install
 config=/etc/rancher/k3s/config.yaml
 [[ -f $record && ! -L $record ]] || die "未找到本机 K3s 安装记录"

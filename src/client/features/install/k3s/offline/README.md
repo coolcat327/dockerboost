@@ -2,7 +2,7 @@
 
 ## 准备一次，分发同一份包
 
-在联网端的 DockerBoost 安装页选 K3s、架构和版本，填写节点清单及集群参数后下载一次。浏览器从同一官方发行版获取二进制、离线镜像、校验清单和官方脚本，核对二进制与镜像的 SHA-256。VERSION 记录发行标签和架构。不要混用不同版本、架构或多次下载的包。
+在联网端的 DockerBoost 安装页选 K3s、架构和版本，填写节点清单及集群参数后下载一次。浏览器从同一官方发行版获取二进制、离线镜像、校验清单和官方脚本，核对二进制与镜像的 SHA-256。release/VERSION 记录发行标签和架构。不要混用不同版本、架构或多次下载的包。
 
 所有节点使用相同架构的全新 systemd Linux，准备 Bash、iproute2、OpenSSL、GNU coreutils（含 date、install、sha256sum）、awk、grep、sed 及常见系统命令。离线重打包还需 tar。无需 Docker、Python 或 rsync。启用 SELinux 时提前离线安装 k3s-selinux 及依赖。请先按官方要求准备内核、cgroup、时间同步、唯一节点地址和内网连通性。节点可访问 Server TCP 6443，Server 之间开放 TCP 2379/2380，节点间按需开放 TCP 10250、默认 VXLAN UDP 8472（仅可信内网）。预留足够空间容纳镜像、解压层、卷和快照。数据目录和 /etc/rancher/k3s 必须是空目录或尚未创建，路径不得包含符号链接。请使用专用目录，勿混放其他数据。脚本不调整防火墙、不配置 VIP、不安装系统依赖。业务镜像另行离线准备。
 
@@ -31,11 +31,11 @@ k3s-gpu-{001}|192.168.20.11-192.168.20.13,192.168.20.17|agent
 - 节点名和 IP 必须全局唯一，IP 不得落在 Pod 或 Service 网段内。以下命令在离线包目录中执行，无需 sudo。
 
 ```bash
-bash nodes.sh check      # 校验配置
-bash nodes.sh summary    # 统计角色数量
-bash nodes.sh list       # 按编号列出节点
-bash nodes.sh detect     # 显示本机匹配项，仅唯一匹配时成功
-bash nodes.sh expand > nodes-expanded.conf
+bash scripts/nodes.sh check      # 校验配置
+bash scripts/nodes.sh summary    # 统计角色数量
+bash scripts/nodes.sh list       # 按编号列出节点
+bash scripts/nodes.sh detect     # 显示本机匹配项，仅唯一匹配时成功
+bash scripts/nodes.sh expand > nodes-expanded.conf
 ```
 
 ## 安装顺序
@@ -45,11 +45,11 @@ bash nodes.sh expand > nodes-expanded.conf
 ```bash
 sudo bash install.sh
 # 或限定角色
-sudo bash server_install.sh
-sudo bash agent_install.sh
+sudo bash scripts/server-install.sh
+sudo bash scripts/agent-install.sh
 ```
 
-星号标记本机地址。超过 20 台时默认只显示本机匹配项。输入 L 查看全部，S 搜索名称或 IP，Q 退出。仅唯一匹配支持直接回车。多匹配需手选本机编号，无匹配请修正清单或主机网络。核对摘要后输入 y。自动化可加 --yes，仅允许唯一匹配。安装时将镜像放入数据目录下 agent/images，配置写入 /etc/rancher/k3s/config.yaml（含令牌，权限 600）。scripts/install-official.sh 为原版官方脚本，由入口跳过联网下载后调用，不要单独运行。
+星号标记本机地址。超过 20 台时默认只显示本机匹配项。输入 L 查看全部，S 搜索名称或 IP，Q 退出。仅唯一匹配支持直接回车。多匹配需手选本机编号，无匹配请修正清单或主机网络。核对摘要后输入 y。自动化可加 --yes，仅允许唯一匹配。安装时将镜像放入数据目录下 agent/images，配置写入 /etc/rancher/k3s/config.yaml（含令牌，权限 600）。release/install-official.sh 为原版官方脚本，由入口跳过联网下载后调用，不要单独运行。
 
 ## 可选同步 Linux 主机名
 
@@ -58,7 +58,7 @@ sudo bash agent_install.sh
 也可在已安装的节点上从离线包目录单独运行：
 
 ```bash
-sudo bash set-hostname.sh
+sudo bash scripts/set-hostname.sh
 ```
 
 脚本核对本机安装记录和 K3s 配置，使用 hostnamectl 修改当前及持久主机名，不读取后来编辑的节点清单。它不会重命名 Kubernetes 节点，也不会修改 /etc/hosts 或 DNS。重新登录后，显示主机名的终端提示符将使用新名称。若其他服务依赖旧名称，请先确认影响。卸载 K3s 不会还原主机名。
@@ -90,34 +90,36 @@ bash package.sh
 
 ```text
 k3s-offline/
-├── dist-info.txt                 本次打包信息，自动生成
+├── README.md
+├── install.sh                    自动识别角色安装
+├── uninstall.sh                  本机卸载
+├── package.sh                    交互式打包管理
 ├── cluster.conf                  当前集群参数，含令牌
 ├── nodes.conf                    当前集群节点清单
-├── templates/                    创建新配置使用的默认模板
-│   ├── cluster.conf.example       K3S_TOKEN 必须留空
+├── SHA256SUMS                    整包校验清单
+├── scripts/
+│   ├── common.sh                 公共函数，由入口加载
+│   ├── server-install.sh         仅安装 Server
+│   ├── agent-install.sh          仅安装 Agent
+│   ├── nodes.sh                  节点清单工具
+│   └── set-hostname.sh           同步 Linux 主机名
+├── templates/
+│   ├── cluster.conf.example      K3S_TOKEN 必须留空
 │   └── nodes.conf.example
-├── configs/                      首次创建或复制配置时生成
-│   ├── production/               内含 cluster.conf 和 nodes.conf
-│   └── testing/
-├── output/                       首次使用默认路径打包时生成
-│   └── k3s-production-v1.34.1+k3s1-arm64-20261213-120000.tar
-├── install.sh                    自动识别角色安装
-├── server_install.sh             仅安装 Server
-├── agent_install.sh              仅安装 Agent
-├── uninstall.sh                  本机卸载
-├── nodes.sh                      节点清单工具
-├── set-hostname.sh               同步 Linux 主机名
-├── package.sh                    交互式打包管理
-└── scripts/                      内部脚本
-    ├── common.sh                 公共函数，由入口加载
-    └── install-official.sh       官方安装脚本，由安装流程调用
+├── release/                      同一版本、架构的官方发行资源
+│   ├── VERSION
+│   ├── install-official.sh
+│   ├── k3s-arm64
+│   ├── k3s-airgap-images-arm64.tar.zst
+│   └── sha256sum-arm64.txt
+└── dist-info.txt                 本次打包信息，自动生成
 ```
 
 用 `cat dist-info.txt` 查看打包来源（web 为网页下载，repack 为离线重打包）、本地打包时间和时区、K3s 版本、架构和展开 IP 段后的节点总数、Server 数（含首台）及 Agent 数。文件只反映打包时的配置，不记录令牌或 IP。修改配置后，重新打包会在新包内按所选配置生成这份文件并更新 SHA256SUMS，原目录保持不变。请勿手动编辑该文件。
 
 packed_at 包含 UTC 偏移量（如 2026-12-13T15:30:00+08:00）。网页打包使用浏览器时间和时区名称（如 Asia/Shanghai），离线重打包使用执行机器的时间和时区缩写。
 
-上图省略了校验文件和发行资源。请保留完整的 scripts/ 目录，不要单独运行 common.sh 或 install-official.sh。
+上图以 ARM64 为例，网页下载和离线重打包采用相同的目录结构。AMD64 的二进制名为 k3s，镜像与官方校验清单使用 amd64 后缀。请保留完整的 scripts/、templates/ 和 release/ 目录。首次创建或复制集群配置时生成 configs/，默认打包时生成 output/；这两个目录中的历史配置与 TAR 不进入新包。
 
 **当前配置**始终是根目录的两份配置，选择列表中的 `.` 就是根目录。菜单编号和配置编号分别输入，以屏幕列出的路径为准。选择配置时直接回车可返回菜单。选择其他配置不会改写根目录文件，也不会改变本目录 install.sh 使用的配置。要部署某个命名集群，请将该集群的新 TAR 分发到目标机，在新的空目录中解包后安装。
 

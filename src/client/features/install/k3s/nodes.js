@@ -19,7 +19,7 @@ export function network(value) {
   if (start % size === 0) return { start, end: start + size - 1 };
 }
 
-// Keep the same compact inventory syntax and expansion order as offline/nodes.sh.
+// Keep the same compact inventory syntax and expansion order as offline/scripts/nodes.sh.
 export function expandNodes(source, networks = [], { partial = false } = {}) {
   const names = new Set(), ips = new Set(), rows = [];
   let servers = 0, init = 0, line = 0;

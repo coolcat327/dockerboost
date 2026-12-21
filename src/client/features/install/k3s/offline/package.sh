@@ -66,12 +66,12 @@ repack() (
   changes=false
   while read -r hash file; do
     if [[ $file == "$BINARY" || $file == "$IMAGES" ]]; then
-      official=$(awk -v f="$file" '$2==f {print $1}' "sha256sum-$ARCH.txt")
+      official=$(awk -v f="${file##*/}" '$2==f {print $1}' "release/sha256sum-$ARCH.txt")
       [[ $hash == "$official" ]] || die "官方 SHA-256 不匹配：$file"
     fi
     if ! grep -Fxq "$hash  $file" SHA256SUMS; then
       case $file in
-        VERSION|scripts/install-official.sh|sha256sum-*|"$BINARY"|"$IMAGES") die "发行资源已更改：$file" ;;
+        release/*) die "发行资源已更改：$file" ;;
         *) warn "本地文件有改动：$file"; changes=true ;;
       esac
     fi
@@ -99,7 +99,7 @@ repack() (
   tmp=''
   trap 'rm -rf -- "$stage"; if [[ -n $tmp ]]; then rm -f -- "$tmp"; fi' EXIT
   root=$stage/k3s-offline
-  mkdir -p "$root/templates" "$root/scripts"
+  mkdir -p "$root/templates" "$root/scripts" "$root/release"
   for file in "${FILES[@]}"; do
     ln "$file" "$root/$file" || cp "$file" "$root/$file"
   done
@@ -217,7 +217,7 @@ if (( $# )); then
 fi
 
 while true; do
-  printf '\nK3s 离线打包管理 · %s\n' "$(cat VERSION)"
+  printf '\nK3s 离线打包管理 · %s\n' "$(cat release/VERSION)"
   cat <<'MENU'
   1  使用当前配置重新打包
   2  创建新的集群配置

@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { createPlan, configuration, templateDefaults } from '../src/client/features/install/k3s/bundle.js';
 
+import { writeArchive } from '../src/client/features/download/archive-format.js';
 import { expandNodes, network, nextSerial } from '../src/client/features/install/k3s/nodes.js';
 
 const dir = 'src/client/features/install/k3s/offline';
@@ -23,10 +24,13 @@ async function fixture(t, overrides = {}) {
   const plan = await build();
   mkdirSync(join(cwd, 'templates'));
   mkdirSync(join(cwd, 'scripts'));
+  mkdirSync(join(cwd, 'release'));
   const files = { ...plan.files };
   for (const [, name] of plan.assets) files[name] = 'mock-' + name;
-  files['sha256sum-arm64.txt'] = ['k3s-arm64', 'k3s-airgap-images-arm64.tar.zst']
-    .map(name => digest(files[name]) + '  ' + name + '\n').join('');
+  const arch = overrides.arch || options.arch;
+  const binaries = [arch === 'arm64' ? 'k3s-arm64' : 'k3s', `k3s-airgap-images-${arch}.tar.zst`];
+  files[`release/sha256sum-${arch}.txt`] = binaries
+    .map(name => digest(files['release/' + name]) + '  ' + name + '\n').join('');
   const lines = [];
   for (const [name, data] of Object.entries(files)) {
     writeFileSync(join(cwd, name), data, { mode: plan.modes[name] || 0o644 });
@@ -72,8 +76,8 @@ test('one local cluster token per download, stable through retries, both upstrea
     assert.match(url, /release=v1.34.1%2Bk3s1/);
     assert.doesNotMatch(url, /192\.168|10\.50|[a-f0-9]{64}/);
   }
-  const binary = 'k3s-arm64', images = 'k3s-airgap-images-arm64.tar.zst';
-  const entries = [['sha256sum-arm64.txt', new Blob([`a  ${binary}\nb  ${images}\n`])]];
+  const binary = 'release/k3s-arm64', images = 'release/k3s-airgap-images-arm64.tar.zst';
+  const entries = [['release/sha256sum-arm64.txt', new Blob(['a  k3s-arm64\nb  k3s-airgap-images-arm64.tar.zst\n'])]];
   const hashes = new Map([[binary, 'a'], [images, 'b']]);
   await plan.verify(entries, hashes);
   for (const name of [binary, images]) {
@@ -89,7 +93,7 @@ preflight() { RELEASE=test; ARCH=arm64; }
 ip() { for addr in $LOCAL; do echo "2: eth0 inet $addr/24"; done; }
 install_node() { echo "mode=$1"; write_config > result.yaml; }
 `);
-  writeFileSync(join(cwd, 'set-hostname.sh'), 'echo hostname-prompt\n');
+  writeFileSync(join(cwd, 'scripts/set-hostname.sh'), 'echo hostname-prompt\n');
   const select = (ips, command, input) => {
     const result = run(`LOCAL="${ips}" bash ./${command}`, input);
     assert.ok(!(result.stdout + result.stderr).includes(files['cluster.conf'].match(/^K3S_TOKEN=(.*)$/m)[1]));
@@ -105,17 +109,17 @@ install_node() { echo "mode=$1"; write_config > result.yaml; }
   assert.deepEqual(yaml().disable, ['traefik']);
   assert.equal(yaml()['etcd-snapshot-schedule-cron'], '0 */12 * * *');
   assert.equal(yaml().server, undefined);
-  assert.equal(select(second, 'server_install.sh --yes').status, 0);
+  assert.equal(select(second, 'scripts/server-install.sh --yes').status, 0);
   assert.equal(yaml().server, 'https://192.168.10.11:6443');
   assert.equal(yaml()['cluster-init'], undefined);
-  assert.equal(select(agent, 'agent_install.sh --yes').status, 0);
+  assert.equal(select(agent, 'scripts/agent-install.sh --yes').status, 0);
   assert.equal(yaml()['cluster-cidr'], undefined);
   const unattended = select(agent, 'install.sh --yes');
   assert.match(unattended.stdout, /mode=agent/);
   assert.doesNotMatch(unattended.stdout, /hostname-prompt/);
   assert.equal(yaml()['node-name'], 'k3s-agent-001');
-  assert.notEqual(select(agent, 'server_install.sh --yes').status, 0);
-  assert.notEqual(select(first, 'agent_install.sh --yes').status, 0);
+  assert.notEqual(select(agent, 'scripts/server-install.sh --yes').status, 0);
+  assert.notEqual(select(first, 'scripts/agent-install.sh --yes').status, 0);
   assert.notEqual(select(first, 'install.sh', '4\ny\n').status, 0);
   assert.notEqual(select(first, 'install.sh', '\nn\n').status, 0);
   for (const ips of ['127.0.0.1', first + ' ' + second]) {
@@ -154,20 +158,50 @@ test('offline config generation and repack preserve edited settings and keep unr
   assert.equal(statSync(join(path, 'cluster.conf')).mode & 0o777, 0o600);
   assert.equal(readFileSync(join(path, 'cluster.conf'), 'utf8'), files['cluster.conf']);
   assert.match(readFileSync(join(path, 'nodes.conf'), 'utf8'), /k3s-agent-002/);
-  assert.deepEqual(readdirSync(join(path, 'scripts')).sort(), ['common.sh', 'install-official.sh']);
-  for (const file of ['common.sh', 'install-official.sh']) {
-    assert.ok(!readdirSync(path).includes(file));
-    assert.equal(readFileSync(join(path, 'scripts', file), 'utf8'), files['scripts/' + file]);
+  const archiveFiles = readdirSync(path, { recursive: true }).filter(file => statSync(join(path, file)).isFile()).sort();
+  assert.deepEqual(archiveFiles, [...Object.keys(files), 'SHA256SUMS'].sort());
+  for (const file of Object.keys(files).filter(name => name.startsWith('scripts/') || name.startsWith('release/'))) {
+    assert.equal(readFileSync(join(path, file), 'utf8'), files[file]);
   }
   const nested = run('cd extract && bash k3s-offline/package.sh generate-config fresh && bash k3s-offline/package.sh repack fresh nested.tar');
   assert.equal(nested.status, 0, nested.stderr);
   assert.ok(statSync(join(path, 'nested.tar')).isFile());
-  assert.equal(readFileSync(join(path, 'set-hostname.sh'), 'utf8'), toolkit['set-hostname.sh']);
+  assert.equal(readFileSync(join(path, 'scripts/set-hostname.sh'), 'utf8'), toolkit['scripts/set-hostname.sh']);
   assert.equal(readFileSync(join(path, 'uninstall.sh'), 'utf8'), toolkit['uninstall.sh']);
   assert.ok(!readdirSync(path).includes('new.tar'));
-  writeFileSync(join(cwd, 'k3s-arm64'), 'corrupt');
+  writeFileSync(join(cwd, 'release/k3s-arm64'), 'corrupt');
   assert.notEqual(run('bash package.sh repack . bad.tar').status, 0);
 });
+
+for (const arch of ['amd64', 'arm64']) {
+  test(`web and offline TAR layouts and checksum paths agree for ${arch}`, async t => {
+    const { cwd, run, plan, files } = await fixture(t, { arch });
+    const binary = arch === 'amd64' ? 'k3s' : 'k3s-arm64';
+    const expected = [
+      'README.md', 'install.sh', 'uninstall.sh', 'package.sh', 'cluster.conf', 'nodes.conf', 'SHA256SUMS', 'dist-info.txt',
+      'scripts/common.sh', 'scripts/server-install.sh', 'scripts/agent-install.sh', 'scripts/nodes.sh', 'scripts/set-hostname.sh',
+      'templates/cluster.conf.example', 'templates/nodes.conf.example',
+      'release/VERSION', 'release/install-official.sh', `release/${binary}`,
+      `release/k3s-airgap-images-${arch}.tar.zst`, `release/sha256sum-${arch}.txt`
+    ].sort();
+    const entries = Object.entries(files).map(([name, data]) => [name, new Blob([data])]);
+    await plan.verify(entries, new Map(plan.assets.map(([, name]) => [name, digest(files[name])])));
+    const chunks = [];
+    entries.push(['SHA256SUMS', new Blob([readFileSync(join(cwd, 'SHA256SUMS'))])]);
+    await writeArchive({ async write(chunk) { chunks.push(Buffer.from(chunk)); } },
+      entries.map(([name, data]) => [`${plan.folder}/${name}`, data, plan.modes[name]]));
+    writeFileSync(join(cwd, 'web.tar'), Buffer.concat(chunks));
+    const result = run('mkdir web repacked && tar -xf web.tar -C web && cd web/k3s-offline && sha256sum -c SHA256SUMS && bash package.sh repack . ../../offline.tar && cd ../.. && tar -xf offline.tar -C repacked && cd repacked/k3s-offline && sha256sum -c SHA256SUMS');
+    assert.equal(result.status, 0, result.stderr);
+    for (const directory of ['web', 'repacked']) {
+      const root = join(cwd, directory, plan.folder);
+      assert.deepEqual(readdirSync(root, { recursive: true }).filter(name => statSync(join(root, name)).isFile()).sort(), expected);
+      assert.equal(statSync(join(root, 'cluster.conf')).mode & 0o777, 0o600);
+      const manifest = readFileSync(join(root, 'SHA256SUMS'), 'utf8').trim().split('\n').map(line => line.split('  ')[1]).sort();
+      assert.deepEqual(manifest, expected.filter(name => !['cluster.conf', 'nodes.conf', 'SHA256SUMS'].includes(name)));
+    }
+  });
+}
 
 test('reject ambiguous inventory, shell expressions and overlapping networks', async t => {
   const { run, cwd, files } = await fixture(t);
@@ -191,7 +225,7 @@ test('first start uses offline flags, private config and persistent certificate 
   // Redirect absolute destinations to the fixture, never invoke systemd or write host settings.
   const common = toolkit['scripts/common.sh'].replaceAll('/etc/', './root/etc/').replaceAll('/usr/local/bin/k3s', './root/bin/k3s');
   writeFileSync(join(cwd, 'scripts/common.sh'), common);
-  writeFileSync(join(cwd, 'scripts/install-official.sh'), `set -eu
+  writeFileSync(join(cwd, 'release/install-official.sh'), `set -eu
 test "$INSTALL_K3S_SKIP_DOWNLOAD" = true
 test "$INSTALL_K3S_SKIP_SELINUX_RPM" = true
 test "$CATTLE_NEW_SIGNED_CERT_EXPIRATION_DAYS" = 3000
@@ -205,9 +239,9 @@ test -s ./root/data/agent/images/k3s-airgap-images-arm64.tar.zst
     const result = run(`
 source scripts/common.sh
 load_config .
-source ./${role}_install.sh
+source ./scripts/${role}-install.sh
 NODE=node IP=192.168.10.15 ROLE=${role} SERVICE=${role === 'agent' ? 'k3s-agent' : 'k3s'}
-K3S_DATA_DIR=./root/data IMAGES=k3s-airgap-images-arm64.tar.zst BINARY=k3s-arm64
+K3S_DATA_DIR=./root/data IMAGES=release/k3s-airgap-images-arm64.tar.zst BINARY=release/k3s-arm64
 mkdir -p root/bin
 stat() { echo 1:42; }
 install() {
@@ -284,9 +318,9 @@ echo called
 
 test('hostname changes require confirmation and use the installed node, independent of current inventory', async t => {
   const { cwd, run } = await fixture(t);
-  const script = toolkit['set-hostname.sh'].replace('(( EUID == 0 ))', 'true')
+  const script = toolkit['scripts/set-hostname.sh'].replace('(( EUID == 0 ))', 'true')
     .replaceAll('/etc/rancher/k3s/', './');
-  writeFileSync(join(cwd, 'set-hostname.sh'), script);
+  writeFileSync(join(cwd, 'scripts/set-hostname.sh'), script);
   writeFileSync(join(cwd, 'scripts/common.sh'), toolkit['scripts/common.sh'] + `
 uname() { cat current; }
 hostnamectl() {
@@ -297,7 +331,7 @@ hostnamectl() {
   echo changed
 }
 `);
-  const set = input => run('bash set-hostname.sh', input);
+  const set = input => run('bash scripts/set-hostname.sh', input);
   assert.notEqual(set('y\n').status, 0);
   writeFileSync(join(cwd, 'dockerboost-install'), 'k3s-server-002|192.168.10.12|k3s|/data/k3s|1:1|3650\n');
   writeFileSync(join(cwd, 'config.yaml'), 'node-name: "other"\nnode-ip: "192.168.10.12"\n');
@@ -331,11 +365,11 @@ test('browser and offline expansion agree on mixed ranges, decimal padding, grou
   assert.equal(nextSerial(rows, 'worker'), '1002');
   assert.equal(rows[6].name, 'k3s-gpu-010');
   assert.match(files['nodes.conf'], /k3s-gpu-\{008\}/);
-  const expanded = run('bash nodes.sh expand');
+  const expanded = run('bash scripts/nodes.sh expand');
   assert.equal(expanded.status, 0, expanded.stderr);
   assert.equal(expanded.stdout.trim(), rows.map(({ name, ip, role }) => [name, ip, role].join('|')).join('\n'));
-  assert.match(run('bash nodes.sh summary').stdout, /Server 3 · Agent 13/);
-  assert.match(run('bash nodes.sh list').stdout, /legacy-node/);
+  assert.match(run('bash scripts/nodes.sh summary').stdout, /Server 3 · Agent 13/);
+  assert.match(run('bash scripts/nodes.sh list').stdout, /legacy-node/);
 });
 
 test('range errors are rejected before download and by offline check without partial expansion', async t => {
@@ -355,14 +389,14 @@ test('range errors are rejected before download and by offline check without par
     const nodes = defaults.nodes + '\n' + entry;
     assert.equal(expandNodes(nodes, [network(options.pod), network(options.service)]).error, error);
     writeFileSync(join(cwd, 'nodes.conf'), nodes);
-    const result = run('bash nodes.sh expand');
+    const result = run('bash scripts/nodes.sh expand');
     assert.notEqual(result.status, 0, entry);
     assert.equal(result.stdout, '');
   }
   const invalid = defaults.nodes.replace('192.168.10.11', '192.168.10.11-11');
   assert.equal(expandNodes(invalid).error, 'init');
   writeFileSync(join(cwd, 'nodes.conf'), invalid);
-  assert.notEqual(run('bash nodes.sh check').status, 0);
+  assert.notEqual(run('bash scripts/nodes.sh check').status, 0);
 });
 
 test('large inventories show only local matches by default, search retains global indices', async t => {
@@ -430,10 +464,10 @@ test('package management recovers from invalid selections, refuses overwrites an
   assert.notEqual(run('bash package.sh repack . local.tar', 'n\n').status, 0);
   const local = run('bash package.sh repack . local.tar && mkdir check && tar -xf local.tar -C check && cd check/k3s-offline && sha256sum -c SHA256SUMS', 'y\n');
   assert.equal(local.status, 0, local.stderr);
-  writeFileSync(join(cwd, 'scripts/install-official.sh'), 'changed');
+  writeFileSync(join(cwd, 'release/install-official.sh'), 'changed');
   assert.notEqual(run('bash package.sh repack --check .').status, 0);
-  writeFileSync(join(cwd, 'scripts/install-official.sh'), files['scripts/install-official.sh']);
-  writeFileSync(join(cwd, 'k3s-arm64'), 'changed');
+  writeFileSync(join(cwd, 'release/install-official.sh'), files['release/install-official.sh']);
+  writeFileSync(join(cwd, 'release/k3s-arm64'), 'changed');
   const check = run('bash package.sh repack --check .');
   assert.notEqual(check.status, 0);
   assert.match(check.stderr, /官方 SHA-256/);

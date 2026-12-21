@@ -62,8 +62,8 @@ await cp(resolve(dockerDir, 'download.sh'), resolve(assetDir, 'download-docker.s
 
 const toolkit = {};
 for (const name of [
-  'README.md', 'install.sh', 'server_install.sh', 'agent_install.sh', 'uninstall.sh', 'nodes.sh', 'set-hostname.sh', 'package.sh',
-  'scripts/common.sh',
+  'README.md', 'install.sh', 'uninstall.sh', 'package.sh',
+  'scripts/common.sh', 'scripts/server-install.sh', 'scripts/agent-install.sh', 'scripts/nodes.sh', 'scripts/set-hostname.sh',
   'templates/cluster.conf.example', 'templates/nodes.conf.example'
 ]) {
   toolkit[name] = await readFile(resolve(root, 'src/client/features/install/k3s/offline', name), 'utf8');
