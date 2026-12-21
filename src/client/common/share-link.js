@@ -1,4 +1,5 @@
 export const queueSharePrefix = '#download-batch?';
+export const installSharePrefix = '#install?';
 
 export function restoreSharedState(hash) {
   const fragment = hash.startsWith('#') ? hash.slice(1) : hash;

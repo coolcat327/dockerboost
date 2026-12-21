@@ -4,11 +4,12 @@ import { downloadBundle } from '../download.js';
 import { bundlePlan, configuration, createPlan, templateDefaults, validRelease } from './bundle.js';
 import { expandNodes, ipv4, network } from './nodes.js';
 import { bindGroups } from './groups.js';
+import { shareInstallConfig } from '../share.js';
+import { messages } from '../messages.js';
 
 const labels = {
   base: ['基础配置', 'Basic settings'], inventory: ['节点分组', 'Node groups'],
-  cluster: ['集群配置', 'Cluster settings'], components: ['内置组件', 'Built-in components'],
-  backup: ['etcd 快照', 'etcd snapshots'],
+  cluster: ['集群配置', 'Cluster settings'],
   arch: ['CPU 架构', 'CPU architecture'], release: ['K3s 版本', 'K3s release'],
   nodes: ['nodes.conf · 紧凑配置', 'nodes.conf · Compact inventory'],
   endpoint: ['集群接入地址（可选）', 'Cluster endpoint (optional)'],
@@ -30,9 +31,10 @@ const labels = {
   cidr: ['请填写有效的 IPv4 网络地址，Pod 至少 /24，Service 至少 /28。', 'Enter an IPv4 network of at least /24 for pods or /28 for services.'],
   overlap: ['两个网段不能重叠。', 'Network ranges must not overlap.'],
   hint: ['所有节点共用一个包。浏览器为每次新下载生成独立令牌，请妥善保管。内网运行 bash package.sh 管理多套配置，扩容请保留原令牌。', 'Use one archive for all nodes. Each download creates a new secret locally. Keep it private. Manage clusters offline with bash package.sh. Keep the original token when adding nodes.'],
-  yes: ['启用', 'Enabled'], no: ['禁用', 'Disabled'], reload: ['刷新版本', 'Refresh versions'],
-  download: ['下载离线包', 'Download bundle'], stop: ['停止下载', 'Stop download'],
-  loading: ['正在加载版本…', 'Loading versions…'], error: ['版本加载失败，请刷新重试。', 'Could not load versions. Refresh to retry.'],
+  yes: ['启用', 'Enabled'], no: ['禁用', 'Disabled'], share: ['分享', 'Share'], retry: ['重试版本加载', 'Retry versions'],
+  download: ['下载', 'Download'], stop: ['停止下载', 'Stop download'],
+  versionUnavailable: ['分享的版本已不可用，请重新选择版本', 'Shared version unavailable; select another version'],
+  loading: ['正在加载版本…', 'Loading versions…'], error: ['版本加载失败，请重试。', 'Could not load versions. Try again.'],
   failed: ['下载失败', 'Download failed'], unsupported: ['请使用支持本地文件暂存的浏览器。', 'Use a browser with local file storage.'],
   usage: ['解压进入 k3s-offline，检查两份配置。依次在 server-init、其余 Server 和 Agent 执行 sudo bash install.sh。证书天数以实际签发结果为准。', 'Extract and open k3s-offline. Review both configs, then run sudo bash install.sh on server-init, remaining servers and agents in order. Verify actual certificate lifetimes.']
 };
@@ -45,18 +47,23 @@ function field(key, options, attrs = '') {
     ${options ? `<select ${id} required>${options}</select>` : `<input ${id} spellcheck="false" ${attrs}>`}</div>`;
 }
 
-export function initK3s(panel) {
+export function initK3s(panel, { flash = () => {}, shared } = {}) {
   panel.innerHTML = `<form class="install-card" autocomplete="off">
+    <div class="k3s-base-header">
+      <h3 data-label="base"></h3>
+      <button class="generate-button button-secondary" type="button" data-label="retry" hidden></button>
+    </div>
+    <div class="install-fields k3s-base-fields">
+      ${field('arch', '<option value="arm64">aarch64 / arm64</option><option value="amd64">x86_64 / amd64</option>')}
+      ${field('release', '<option value=""></option>')}
+      <div class="install-actions k3s-actions">
+        <button class="generate-button" type="submit"></button>
+        <button class="generate-button button-secondary share-button" type="button" data-label="share"></button>
+      </div>
+    </div>
+    <div class="install-progress-row transfer-status"><p role="status"></p><p class="transfer-detail" hidden></p>
+      <span class="transfer-metrics" hidden></span><div class="transfer-track" hidden><progress max="100" aria-label="K3s"></progress><img src="${staticAssetUrl('docker-icon.svg')}" width="30" height="22" alt=""></div></div>
     <fieldset class="k3s-settings">
-      <div class="k3s-base-header">
-        <h3 data-label="base"></h3>
-        <button class="generate-button button-secondary" type="button" data-label="reload"></button>
-      </div>
-      <div class="install-fields install-options">
-        ${field('arch', '<option value="arm64">aarch64 / arm64</option><option value="amd64">x86_64 / amd64</option>')}
-        ${field('release', '<option value=""></option>')}
-        ${field('endpoint', null, 'maxlength="15"')}
-      </div>
       <div class="k3s-nodes">
         <h3 data-label="inventory"></h3>
         <p data-group-label="help"></p>
@@ -75,33 +82,25 @@ export function initK3s(panel) {
       </div>
       <h3 data-label="cluster"></h3>
       <div class="install-fields k3s-four">
+        ${field('endpoint', null, 'maxlength="15"')}
         ${field('dir', null, 'required pattern="(?:/[a-zA-Z0-9_\\-][a-zA-Z0-9_.\\-]*)+"')}
         ${field('pod', null, 'required')}${field('service', null, 'required')}
-        ${field('days', null, 'required type="number" min="1" max="99999"')}
-      </div>
-      <h3 data-label="components"></h3>
-      <div class="install-fields k3s-four">
         ${field('traefik', toggle)}${field('servicelb', toggle)}
         ${field('storage', toggle)}${field('metrics', toggle)}
-      </div>
-      <h3 data-label="backup"></h3>
-      <div class="install-fields install-options">
+        ${field('days', null, 'required type="number" min="1" max="99999"')}
         ${field('snapshots', toggle)}
         ${field('hours', [1, 2, 3, 4, 6, 8, 12, 24].map(h => `<option>${h}</option>`).join(''))}
         ${field('retention', null, 'required type="number" min="1" max="99999"')}
       </div>
     </fieldset>
     <p data-label="hint"></p>
-    <div class="install-actions k3s-actions"><button class="generate-button" type="submit"></button></div>
-    <div class="install-progress-row transfer-status"><p role="status"></p><p class="transfer-detail" hidden></p>
-      <span class="transfer-metrics" hidden></span><div class="transfer-track" hidden><progress max="100" aria-label="K3s"></progress><img src="${staticAssetUrl('docker-icon.svg')}" width="30" height="22" alt=""></div></div>
     <div class="install-package-grid k3s-preview">
       <div class="command-block"><div class="command-meta"><span id="k3s-package">K3s</span></div><code tabindex="0" role="region" aria-labelledby="k3s-package"></code></div>
       <div class="command-block"><div class="command-meta"><span id="k3s-config">cluster.conf</span></div><code tabindex="0" role="region" aria-labelledby="k3s-config"></code></div>
     </div><p data-label="usage"></p>
   </form>`;
   const $ = selector => panel.querySelector(selector);
-  const form = $('form'), fields = form.elements, button = $('[type=submit]'), reload = $('[data-label=reload]');
+  const form = $('form'), fields = form.elements, button = $('[type=submit]'), share = $('[data-label=share]'), retry = $('[data-label=retry]');
   const progress = createDownloadProgress({
     row: $('.transfer-status'), status: $('.transfer-status [role=status]'), detail: $('.transfer-detail'), metrics: $('.transfer-metrics'),
     track: $('.transfer-track'), fill: $('progress'), icon: $('img')
@@ -109,8 +108,12 @@ export function initK3s(panel) {
   const groups = bindGroups($('.k3s-nodes'), fields.nodes);
   const { templates, files } = __K3S_EDITOR__;
   for (const [key, value] of Object.entries(templateDefaults(templates))) fields[key].value = value;
+  if (shared) for (const [key, value] of Object.entries(shared)) {
+    if (key !== 'release') fields[key].value = value;
+  }
   groups.readSource();
-  let controller, state = 'loading', text, selectedRelease;
+  let controller, state = 'loading', text, selectedRelease = shared?.release, sharing = false, english = false;
+  const shareMessages = () => messages[english ? 'en' : 'zh-CN'];
 
   // Expanding a large inventory is independent of version and component changes.
   let lastInventory;
@@ -138,8 +141,11 @@ export function initK3s(panel) {
     button.textContent = controller ? text.stop : text.download;
     button.classList.toggle('is-stoppable', !!controller);
     button.disabled = !plan;
-    reload.disabled = !!controller || state === 'loading';
-    fields.release.disabled = !plan;
+    share.disabled = !!controller || sharing;
+    retry.hidden = state !== 'error';
+    retry.disabled = !!controller || state === 'loading';
+    fields.arch.disabled = !!controller;
+    fields.release.disabled = !!controller || state === 'loading' || state === 'error';
     if (state) {
       fields.release.options[0].textContent = text[state];
       progress.info(text[state]);
@@ -160,16 +166,34 @@ export function initK3s(panel) {
       const { versions } = await fetchJson(downloadRequestUrl('/api/install/k3s/catalog'), { cache: 'no-store' });
       if (!Array.isArray(versions) || !versions.length || !versions.every(validRelease)) throw new Error('Invalid K3s versions');
       const choices = versions.map((value, i) => new Option(i ? value : value + ' · stable', value));
+      const missingVersion = selectedRelease && !versions.includes(selectedRelease);
+      if (missingVersion) {
+        const placeholder = new Option('', '');
+        placeholder.disabled = true;
+        choices.unshift(placeholder);
+      }
       fields.release.replaceChildren(...choices);
       if (versions.includes(selectedRelease)) fields.release.value = selectedRelease;
-      state = '';
+      selectedRelease = fields.release.value;
+      state = missingVersion ? 'versionUnavailable' : '';
       progress.clear();
     } catch { state = 'error'; }
     render();
   }
   form.addEventListener('input', render);
-  form.addEventListener('change', render);
-  reload.addEventListener('click', load);
+  form.addEventListener('change', () => {
+    if (state === 'versionUnavailable' && fields.release.value) { state = ''; progress.clear(); }
+    render();
+  });
+  retry.addEventListener('click', load);
+  share.addEventListener('click', () => {
+    if (controller || sharing) return;
+    const options = render();
+    if (!form.reportValidity()) return;
+    sharing = true;
+    return shareInstallConfig('k3s', { ...options, release: options.release || selectedRelease || '' },
+      share, shareMessages, flash, () => { sharing = false; render(); });
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (controller) { controller.abort(); return; }
@@ -197,6 +221,7 @@ export function initK3s(panel) {
   });
   return { setLanguage(en) {
     const first = !text;
+    english = en;
     text = Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[Number(en)]]));
     panel.querySelectorAll('[data-label]').forEach(node => { node.textContent = text[node.dataset.label]; });
     fields.endpoint.placeholder = text.endpointHint;

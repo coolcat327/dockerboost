@@ -46,6 +46,8 @@
   display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;
 }
 [data-panel="install"] .k3s-base-header h3 { margin:0; }
+[data-panel="install"] .k3s-base-header button[hidden] { display:none; }
+[data-panel="install"] .k3s-base-fields { margin:0 0 24px; }
 [data-panel="install"] .k3s-settings > h3,
 [data-panel="install"] .k3s-nodes { margin-top:24px; padding-top:22px; border-top:1px solid var(--line); }
 [data-panel="install"] .k3s-settings { padding-bottom:24px; }
@@ -90,13 +92,11 @@
 }
 [data-panel="install"] .k3s-inventory textarea:read-only { color:var(--muted); background:var(--surface); border-color:var(--line); }
 [data-panel="install"] .k3s-inventory textarea:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
-[data-panel="install"] .k3s-actions { grid-template-columns:minmax(0,1fr); max-width:18rem; margin-bottom:20px; }
 [data-panel="install"] .k3s-preview { margin-top:24px; }
 [data-panel="install"] .k3s-preview code { white-space:pre-wrap; max-height:22rem; overflow:auto; }
 [data-panel="install"] .k3s-preview span { overflow-wrap:anywhere; }
 
 @container workspace (max-width:30rem) {
-  [data-panel="install"] .k3s-actions { max-width:none; }
   [data-panel="install"] .install-actions { gap:8px; }
 }
 @container workspace (width < 33.75rem) {

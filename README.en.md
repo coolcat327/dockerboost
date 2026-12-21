@@ -27,7 +27,7 @@ DockerBoost is a Docker toolkit for Cloudflare Workers and EdgeOne Pages. Genera
 | Convert | Convert between `docker run` commands and Compose configurations in the browser |
 | Manual | Look up Docker and Docker Compose commands, options, and examples |
 
-Pull and Download share single-image selections. Choose a source manually or automatically for individual images. Batch queues choose sources automatically and support both bulk and per-image platform selection. Share individual image settings or a download queue with a link.
+Pull and Download share single-image selections. Choose a source manually or automatically for individual images. Batch queues choose sources automatically and support both bulk and per-image platform selection. Share Docker and K3s installation settings, individual image settings, or a download queue with a link.
 
 ## Use cases
 

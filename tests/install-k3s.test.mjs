@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
 import { createPlan, configuration, templateDefaults } from '../src/client/features/install/k3s/bundle.js';
 
+import { encodeInstallShare, restoreInstallShare } from '../src/client/features/install/share.js';
 import { writeArchive } from '../src/client/features/download/archive-format.js';
 import { expandNodes, network, nextSerial } from '../src/client/features/install/k3s/nodes.js';
 
@@ -473,7 +474,21 @@ test('package management recovers from invalid selections, refuses overwrites an
   assert.match(check.stderr, /官方 SHA-256/);
 });
 
-test('K3s editor is usable before catalog, after errors and across refreshes', async t => {
+test('installation share accepts only valid configuration fields, round trips K3s inventory and excludes secrets', () => {
+  const settings = { ...options, endpoint: '192.168.10.100', dir: '/srv/k3s', snapshots: 'false', hours: '6', retention: '9',
+    nodes: defaults.nodes + '\nk3s-gpu-{001}|192.168.20.1-10|agent' };
+  const hash = encodeInstallShare('k3s', { ...settings, K3S_TOKEN: 'secret-token' });
+  assert.deepEqual(restoreInstallShare(hash), { mode: 'k3s', options: settings });
+  assert.doesNotMatch(hash, /token/i);
+  assert.equal(restoreInstallShare(hash + '&K3S_TOKEN=secret-token'), null);
+  assert.equal(restoreInstallShare(hash + '&arch=amd64'), null);
+  assert.equal(restoreInstallShare(hash.replace('arch=arm64', 'arch=unknown')), null);
+  assert.throws(() => encodeInstallShare('k3s', { ...settings, pod: settings.service }), /SHARE_INVALID/);
+  assert.throws(() => encodeInstallShare('k3s', { ...settings, nodes: settings.nodes + '\n#' + 'x'.repeat(65536) }), /SHARE_TOO_LARGE/);
+  assert.equal(restoreInstallShare('#install?v=1&mode=unknown'), null);
+});
+
+for (const restore of [false, true]) test(`K3s editor is usable before catalog, after errors and across retries (shared: ${restore})`, async t => {
   const { initK3s } = await import('../src/client/features/install/k3s/index.js');
   const elements = new Map();
   function get(selector) {
@@ -490,8 +505,13 @@ test('K3s editor is usable before catalog, after errors and across refreshes', a
   const fields = Object.fromEntries(Object.entries(options).map(([name, value]) =>
     [name, { ...get(name), name, value: name === 'arch' ? value : '' }]));
   get('form').elements = fields;
+  get('form').reportValidity = () => true;
   get('form').querySelectorAll = () => Object.values(fields);
+  const copied = [];
+  const shared = restore ? { ...options, arch: 'amd64', release: 'v1.36.4+k3s2', endpoint: '192.168.10.100', dir: '/srv/k3s', snapshots: 'false' } : undefined;
   const globals = {
+    window: { location: { origin: 'https://example.com', pathname: '/', search: '' } },
+    navigator: { clipboard: { async writeText(url) { copied.push(url); } } },
     __K3S_EDITOR__: { templates: toolkit, files: Object.keys(toolkit) },
     Option: class { constructor(text, value) { this.textContent = text; this.value = value; } },
     document: { createElement() {
@@ -503,16 +523,21 @@ test('K3s editor is usable before catalog, after errors and across refreshes', a
   for (const [key, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
     t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key]);
-    globalThis[key] = value;
+    Object.defineProperty(globalThis, key, { configurable: true, value });
   }
   const pending = Promise.withResolvers();
   const requests = t.mock.method(globalThis, 'fetch', () => pending.promise);
-  const ui = initK3s(get('panel'));
+  const ui = initK3s(get('panel'), { shared });
   ui.setLanguage(false);
   assert.equal(requests.mock.callCount(), 1);
   assert.match(requests.mock.calls[0].arguments[0], /k3s\/catalog/);
   assert.equal(get('.k3s-group-list').children.length, 3);
   assert.equal(fields.nodes.value, defaults.nodes);
+  if (shared) {
+    assert.equal(fields.arch.value, shared.arch);
+    assert.equal(fields.endpoint.value, shared.endpoint);
+    assert.equal(fields.dir.value, shared.dir);
+  }
   assert.match(get('[data-node-preview]').value, /k3s-agent-001/);
   assert.ok(!get('fieldset').disabled);
   assert.ok(get('[type=submit]').disabled);
@@ -521,21 +546,29 @@ test('K3s editor is usable before catalog, after errors and across refreshes', a
   assert.match(get('[aria-labelledby=k3s-config]').textContent, /data\/edited/);
   pending.resolve(new Response(null, { status: 503 }));
   await new Promise(resolve => setImmediate(resolve));
-  const reload = get('[data-label=reload]');
-  assert.ok(!reload.disabled && !get('fieldset').disabled);
+  const reload = get('[data-label=retry]');
+  assert.ok(!reload.disabled && !reload.hidden && !get('fieldset').disabled);
   assert.ok(fields.release.disabled);
   ui.setLanguage(true);
-  assert.match(fields.release.options[0].textContent, /Refresh/);
+  assert.match(fields.release.options[0].textContent, /Try again/);
   let versions = ['bad'];
   requests.mock.mockImplementation(async () => Response.json({ versions }));
   await reload.listeners.click();
   assert.ok(get('[type=submit]').disabled);
   versions = ['v1.37.3+k3s1', 'v1.36.4+k3s2'];
   await reload.listeners.click();
-  assert.equal(fields.release.value, versions[0]);
+  assert.equal(fields.release.value, shared?.release || versions[0]);
   fields.release.value = versions[1];
   await reload.listeners.click();
   assert.equal(fields.release.value, versions[1]);
   assert.equal(fields.dir.value, '/data/edited');
   assert.ok(!get('[type=submit]').disabled);
+  const calls = requests.mock.callCount();
+  await get('[data-label=share]').listeners.click();
+  assert.equal(requests.mock.callCount(), calls);
+  const restored = restoreInstallShare(new URL(copied[0]).hash);
+  assert.equal(restored.mode, 'k3s');
+  assert.equal(restored.options.dir, '/data/edited');
+  assert.equal(restored.options.release, versions[1]);
+  assert.equal(restored.options.endpoint, shared?.endpoint || '');
 });

@@ -2,11 +2,13 @@ import { toolkit } from './docker-kit.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { feature } from '../src/client/features/install/index.js';
+import { encodeInstallShare, restoreInstallShare } from '../src/client/features/install/share.js';
+import { defaults } from '../src/client/features/install/docker/bundle.js';
 test('installation switches all labels and command hints without losing versions', async t => {
   const nodes = new Map();
   function node() { return { selectedOptions:[{ textContent:'x86_64 / amd64' }], value:'', textContent:'', innerHTML:'', dataset:{}, listeners:{}, style:{}, classList:{ toggle() {} }, addEventListener(event,fn) { this.listeners[event]=fn; }, replaceChildren() { this.value=''; }, add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } }; }
   const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector,node()); return nodes.get(selector); }, querySelectorAll() { return labels; } };
-  const labels = ['online','offline','download','reload','installHelp','cpu'].map(key => ({ dataset:{ installText:key } }));
+  const labels = ['online','offline','download','share','installHelp','cpu'].map(key => ({ dataset:{ installText:key } }));
   panel.querySelector('#install-arch').value='x86_64';
   const previousOption = globalThis.Option, previousWindow = globalThis.window;
   t.after(() => { globalThis.Option = previousOption; globalThis.window = previousWindow; });
@@ -38,7 +40,53 @@ test('installation switches all labels and command hints without losing versions
   assert.match(panel.querySelector('#install-command').textContent, /'27\.0\.0'/);
   assert.doesNotMatch(panel.querySelector('#install-command').textContent, /expires=|24 小时/);
   assert.equal(labels[2].innerHTML, '下载');
-  assert.equal(labels[3].innerHTML, '刷新');
+  assert.equal(labels[3].innerHTML, '分享');
+});
+
+test('Docker configuration share copies a local link and restores settings and the selected version', async t => {
+  const nodes = new Map();
+  const node = () => ({ value: '', selectedOptions: [{ textContent: 'aarch64 / arm64' }], dataset: {}, style: {}, listeners: {}, classList: { toggle() {} },
+    addEventListener(event, fn) { this.listeners[event] = fn; }, replaceChildren() { this.value = ''; },
+    add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } });
+  const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); }, querySelectorAll() { return []; } };
+  const settings = { ...defaults, arch: 'aarch64', docker: '27.0.0', root: '/srv/docker', mirrors: 'https://mirror.example.com', size: '25m', count: '8', live: 'false' };
+  const sharedInstallHash = encodeInstallShare('docker', settings);
+  const copied = [], messages = [], history = [];
+  const globals = {
+    Option: function(label, value) { this.value = value; },
+    window: { location: { origin: 'https://example.com', pathname: '/tools', search: '?view=compact' }, history: { replaceState(...args) { history.push(args[2]); } } },
+    navigator: { clipboard: { async writeText(url) { copied.push(url); } } }
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key]);
+  }
+  let catalogUnavailable = true;
+  const requests = t.mock.method(globalThis, 'fetch', async () => catalogUnavailable
+    ? Response.json({ error: 'Unavailable' }, { status: 503 })
+    : Response.json({ docker: ['28.1.1', '27.0.0'], compose: '2.35.1' }));
+  const instance = feature.init({ panel, sharedInstallHash, flash: message => messages.push(message) });
+  instance.setLanguage(feature.messages.en);
+  await new Promise(setImmediate);
+  assert.equal(requests.mock.callCount(), 1);
+  assert.match(requests.mock.calls[0].arguments[0], /arch=aarch64/);
+  assert.deepEqual(history, ['/tools?view=compact']);
+  assert.equal(panel.querySelector('#install-download').disabled, true);
+  catalogUnavailable = false;
+  panel.querySelector('#install-arch').value = 'aarch64';
+  await panel.querySelector('#install-arch').listeners.change();
+  assert.equal(requests.mock.callCount(), 2);
+  assert.equal(panel.querySelector('#install-docker').value, settings.docker);
+  assert.equal(panel.querySelector('#docker-root').value, settings.root);
+  assert.equal(panel.querySelector('.docker-settings').open, true);
+  assert.match(panel.querySelector('#install-command').textContent, /27\.0\.0.*srv\/docker/);
+  await panel.querySelector('#install-share').listeners.click();
+  assert.equal(requests.mock.callCount(), 2, 'config share does not send settings to the server');
+  const url = new URL(copied[0]);
+  assert.equal(url.pathname, '/tools');
+  assert.deepEqual(restoreInstallShare(url.hash), { mode: 'docker', options: settings });
+  assert.equal(messages.at(-1), feature.messages.en.shareCopied);
 });
 
 test('installation can stop a pending request, clean its task and download again', async t => {
@@ -133,7 +181,7 @@ test('catalog waits for architecture selection and refetches the same architectu
   instance.setLanguage(feature.messages.en);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(requests.length, 0);
-  assert.equal(panel.querySelector('#install-reload').disabled, true);
+  assert.equal(panel.querySelector('#install-share').disabled, false);
   assert.equal(panel.querySelector('#install-docker').disabled, true);
   assert.equal(panel.querySelector('#install-status').textContent, 'Select CPU architecture');
   for (let attempt = 0; attempt < 2; attempt++) {

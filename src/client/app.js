@@ -2,7 +2,7 @@ import { features } from './features/index.js';
 import { initPageMotion } from './page-motion.js';
 import { createLanguage } from './common/language.js';
 import { createSelectionStore } from './common/selection-store.js';
-import { restoreSharedState, queueSharePrefix } from './common/share-link.js';
+import { restoreSharedState, queueSharePrefix, installSharePrefix } from './common/share-link.js';
 
 const toast = document.querySelector('#toast');
 let toastTimer;
@@ -17,6 +17,7 @@ const flash = (message) => {
 };
 const language = createLanguage();
 const sharedState = restoreSharedState(window.location.hash);
+const sharedInstallHash = window.location.hash.startsWith(installSharePrefix) ? window.location.hash : '';
 const sharedBatchHash = window.location.hash.startsWith(queueSharePrefix) ? window.location.hash : '';
 const selectionGroups = new Map();
 const registrations = features.map((feature) => {
@@ -73,7 +74,7 @@ const activate = (registration) => {
   const { feature, panel } = registration;
   if (registration.instance) { registration.instance.onActivate?.(); return; }
   try {
-    registration.instance = feature.init({ panel, locale: language.locale, messages: () => language.messages(feature), flash, selectionStore: registration.selectionStore, sharedBatchHash });
+    registration.instance = feature.init({ panel, locale: language.locale, messages: () => language.messages(feature), flash, selectionStore: registration.selectionStore, sharedBatchHash, sharedInstallHash });
     registration.instance?.setLanguage?.(language.messages(feature));
     if (sharedState && feature.id === sharedState.tab) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     registration.instance?.onActivate?.();
@@ -126,7 +127,7 @@ registrations.forEach(({ feature, tab, panel }, index) => {
     registrations[target].tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 });
-selectTab(sharedState?.tab || (sharedBatchHash ? 'download' : registrations[0].feature.id));
+selectTab(sharedState?.tab || (sharedBatchHash ? 'download' : sharedInstallHash ? 'install' : registrations[0].feature.id));
 if ('ResizeObserver' in window) {
   const observer = new ResizeObserver(positionIndicator);
   registrations.forEach(({ tab }) => observer.observe(tab));

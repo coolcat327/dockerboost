@@ -1,11 +1,13 @@
 import { initDocker } from './docker/index.js';
 import { initK3s } from './k3s/index.js';
+import { restoreInstallShare } from './share.js';
 import { messages } from './messages.js';
 
 export const feature = {
   id: 'install', messages,
-  init({ panel }) {
-    const docker = initDocker(panel);
+  init({ panel, flash = () => {}, sharedInstallHash = '' }) {
+    const shared = restoreInstallShare(sharedInstallHash);
+    const docker = initDocker(panel, { flash, shared: shared?.mode === 'docker' ? shared.options : undefined });
     const dockerButton = panel.querySelector('#mode-docker');
     const k3sButton = panel.querySelector('#mode-k3s');
     const k3sPanel = panel.querySelector('#install-k3s-panel');
@@ -26,15 +28,22 @@ export const feature = {
       k3sButton.setAttribute('aria-pressed', String(active));
       panel.querySelector('#install-docker-panel').hidden = active;
       k3sPanel.hidden = !active;
-      if (active) k3s ??= initK3s(k3sPanel);
+      if (active) k3s ??= initK3s(k3sPanel, { flash, shared: shared?.mode === 'k3s' ? shared.options : undefined });
       render();
     }
     dockerButton.addEventListener('click', () => select(false));
     k3sButton.addEventListener('click', () => select(true));
+    let pendingShare = !!sharedInstallHash;
     return { setLanguage(message) {
       language = message;
       docker.setLanguage(message);
-      render();
+      if (pendingShare && shared?.mode === 'k3s') select(true);
+      else render();
+      if (pendingShare) {
+        pendingShare = false;
+        if (shared) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+        else flash(message.shareInvalid);
+      }
     } };
   }
 };

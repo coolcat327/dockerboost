@@ -167,6 +167,15 @@ test('queue share activates only download and leaves fragment cleanup to the que
   assert.equal(e.window.location.hash, hash);
 });
 
+test('installation share activates install and delegates fragment restoration to the feature', async t => {
+  const hash = '#install?v=1&mode=k3s';
+  const e = environment(t, { hash });
+  await startApp();
+  assert.deepEqual(e.initCalls, ['install']);
+  assert.equal(e.contexts.get('install').sharedInstallHash, hash);
+  assert.deepEqual(e.historyWrites, []);
+});
+
 test('copy does not mark changed content as copied while clipboard access is pending', async t => {
   const e = environment(t);
   const toast = element(), target = { ...element(), innerText: 'old command' }, button = element();
