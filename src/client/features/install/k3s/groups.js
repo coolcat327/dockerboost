@@ -4,8 +4,8 @@ const labels = {
   role: ['安装角色', 'Install role'], group: ['名称分组', 'Name group'], start: ['起始编号', 'Start at'],
   addresses: ['IPv4 或 IP 段', 'IPv4 or ranges'], remove: ['移除', 'Remove'],
   add: ['添加分组', 'Add group'], preview: ['展开预览', 'Expanded nodes'],
-  help: ['名称为 k3s-分组-编号。用逗号连接多个地址或范围，如 192.168.10.21-30,192.168.10.35。首台 Server 只填一个地址。',
-    'Names follow k3s-group-number. Combine addresses or ranges with commas, e.g. 192.168.10.21-30,192.168.10.35. Use one address for server-init.'],
+  help: ['节点名格式为 k3s-分组-编号。IP 或地址段用逗号分隔（如 192.168.10.21-30,192.168.10.35），首台 Server 只填一个 IP。',
+    'Node names follow k3s-group-number. Separate IPs or ranges with commas (e.g. 192.168.10.21-30,192.168.10.35). Use one IP for server-init.'],
   raw: ['当前使用自定义格式，请直接编辑 nodes.conf。', 'Custom format detected. Edit nodes.conf directly.'],
   even: ['高可用建议至少 3 台 Server，数量为奇数。', 'For HA use an odd number of servers, at least 3.'],
   total: ['节点总数', 'Total nodes']

@@ -1,13 +1,13 @@
 import { copyLink, installSharePrefix } from '../../common/share-link.js';
 import { configuration as dockerConfiguration, defaults as dockerDefaults } from './docker/bundle.js';
-import { validRelease } from './k3s/bundle.js';
+import { validRelease, validHelmRelease } from './k3s/bundle.js';
 import { expandNodes, ipv4, network } from './k3s/nodes.js';
 
 const maxFragmentLength = 64 * 1024;
 const switches = ['traefik', 'servicelb', 'storage', 'metrics', 'snapshots'];
 const fields = {
   docker: ['arch', 'docker', ...Object.keys(dockerDefaults)],
-  k3s: ['arch', 'release', 'nodes', 'endpoint', 'dir', 'days', 'pod', 'service', ...switches, 'hours', 'retention']
+  k3s: ['arch', 'release', 'helm', 'nodes', 'endpoint', 'dir', 'days', 'pod', 'service', ...switches, 'hours', 'retention']
 };
 
 function validOptions(mode, options) {
@@ -19,6 +19,7 @@ function validOptions(mode, options) {
   const pod = network(options.pod), service = network(options.service);
   return ['amd64', 'arm64'].includes(options.arch)
     && (!options.release || validRelease(options.release))
+    && (options.helm === 'none' || validHelmRelease(options.helm))
     && (!options.endpoint || ipv4(options.endpoint))
     && /^(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/.test(options.dir)
     && [options.days, options.retention].every(value => /^[1-9]\d{0,4}$/.test(value))
@@ -36,13 +37,14 @@ export function restoreInstallShare(hash) {
   if (params.get('v') !== '1' || !Object.hasOwn(fields, mode)
     || [...params.keys()].some(key => !['mode', 'v', ...fields[mode]].includes(key) || params.getAll(key).length !== 1)) return null;
   const options = Object.fromEntries(fields[mode].map(key => [key, params.get(key)]));
+  if (mode === 'k3s' && options.helm === null) options.helm = 'none';
   if (Object.values(options).some(value => value === null) || !validOptions(mode, options)) return null;
   return { mode, options };
 }
 
 export function encodeInstallShare(mode, options) {
   const params = new URLSearchParams({ v: '1', mode });
-  for (const key of fields[mode]) params.set(key, options[key]);
+  for (const key of fields[mode]) params.set(key, mode === 'k3s' && key === 'helm' ? options[key] ?? 'none' : options[key]);
   const hash = installSharePrefix + params;
   if (hash.length > maxFragmentLength) throw new Error('SHARE_TOO_LARGE');
   if (!restoreInstallShare(hash)) throw new Error('SHARE_INVALID');

@@ -41,7 +41,7 @@
 安装包与镜像下载复用 `src/client/common/download-progress.js` 和 `src/client/styles/download-progress.css`。展示模块接收现有任务的阶段、累计字节和总字节，管理文案、速率采样、原生 `<progress>` 的 value / max 与可访问描述、文件详情及布局，不管理请求、取消、OPFS 或保存生命周期。
 
 - `start(name)` 清除旧任务的速度和进度；准备、解析和未知总大小的下载不提供定值，新任务以不定态开始，不从上一状态回退过渡；已知总量的零字节进度以 value=0 立即归零；`update({ phase, completed, total, name })` 更新阶段。准备、解析、打包和保存交接为不定进度；未知总大小的下载显示已接收字节，不提供百分比或 `value`。
-- 下载阶段使用真实累计字节 / 总字节百分比，文字和进度条一致。达到 100% 仅代表下载字节收齐，随后显示独立的本地打包阶段，不再使用固定 90% / 95% 模拟整体进度。
+- 下载阶段使用真实累计字节 / 总字节百分比，文字和进度条一致。安装包下载先读取各发行文件的响应头，缺少可用 Content-Length 的文件在流读取结束后以实际字节数补齐总量，待所有文件大小已知后立即切换为定值进度。达到 100% 仅代表下载字节收齐，随后显示独立的本地打包阶段，不再使用固定 90% / 95% 模拟整体进度。
 - Worker 的 `done` 仅表示归档已就绪，展示映射为保存交接。调用 `task.save()` 成功后才调用 `complete({ filename, size })`，显示“已保存”（表示已交给浏览器保存）、归档大小与从任务启动到交接的总耗时。浏览器不提供最终磁盘保存完成通知。
 - 速度只用于下载阶段；打包与交接不沿用旧速度。完成摘要不再把归档大小除以包含打包的总耗时称为下载均速。
 - `fail(error, cancelled)` 统一失败和停止展示；紧凑批量模式失败时保留最后一次实际下载的进度条，将错误合并为上方单行，其他失败与主动停止隐藏进度并停止其动画。`info(message)` 用于版本就绪、镜像详情等非下载状态；`clear()` 隐藏状态区，两者均清除旧任务指标。
@@ -72,15 +72,27 @@ Compose 内容不上传，下载仅发送选中的镜像参数。浏览器可能
 
 packed_at 包含 UTC 偏移量（如 2026-12-13T15:30:00+08:00）。网页打包使用浏览器时间和时区名称（如 Asia/Shanghai），终端下载与离线重打包使用执行机器的时间和时区缩写。
 
-## K3s 浏览器离线包
+Docker 与 K3s 的联网终端下载脚本分别位于 `src/client/features/install/docker/download.sh` 和 `src/client/features/install/k3s/download.sh`，构建时作为独立静态资源发布。各自的 `offline/` 目录存放离线包内的工具和模板。
+
+## K3s 离线包
 
 浏览器从版本化静态资源 `k3s-toolkit.json` 读取安装工具和说明，按同一发行标签取得官方脚本、架构对应的二进制、Zstandard 离线镜像和校验清单。二进制与镜像的增量 SHA-256 必须匹配官方清单才会生成 TAR。官方脚本、二进制、镜像、官方校验清单及 VERSION 统一位于 `release/`，官方清单中的原始文件名通过去除目录前缀匹配。DockerBoost 辅助脚本位于 `scripts/`，自动识别入口为根目录的 `install.sh`。网页下载和离线重打包统一使用 `k3s-offline/` 顶层目录及相同文件布局。
 
 每次用户发起下载时，通过浏览器加密随机数生成 32 字节共享令牌，自动重试沿用原值。令牌仅写入权限为 0600 的 `cluster.conf`，不进入请求、日志、预览或示例模板。包内 `SHA256SUMS` 检查传输完整性，排除两份可编辑配置。配置文件按数据解析，不执行 Shell 表达式。
 
-根目录的 `dist-info.txt` 记录打包来源、本地打包时间和时区、版本、架构及展开后的节点数量，纳入 `SHA256SUMS`。离线重打包按所选配置重新生成该文件，不修改源包。
+Helm 默认为不安装。选择 Helm 3/4 正式版本后，下载任务按 K3s 所选架构额外获取 Helm 官方 Linux tar.gz 和 `.sha256sum`，使用现有下载队列、进度和增量 SHA-256 校验。`release/HELM_VERSION` 记录携带的 Helm 版本，归档及校验文件位于 `release/`。K3s 官方 `sha256sum-架构.txt` 校验 K3s 二进制和镜像等发行资源，Helm 官方 `.sha256sum` 校验 Helm 归档，根目录 `SHA256SUMS` 则校验整份离线包的固定文件。`cluster.conf` 中 `HELM_VERSION` 决定是否在本机安装 CLI，值为 `none` 或包内版本。离线重打包保留携带的资源并验证官方校验值。选择 `none` 可跳过安装，旧配置缺少该字段时也跳过。
 
-同一集群分发同一份包。内网通过 `bash package.sh` 管理根配置和 `configs/` 下的命名配置，默认输出到 `output/`。`bash package.sh generate-config` 从 `templates/` 创建配置或复制已有配置，默认生成独立令牌。扩容要保留原令牌。`bash package.sh repack` 校验发行资源，确认本地改动后为新包生成校验清单，只包含选中的部署配置。详细用法见[包内说明](../src/client/features/install/k3s/offline/README.md)。
+根目录的 `dist-info.txt` 记录打包来源、本地打包时间和时区、版本、架构、配置中的 Helm 版本及展开后的节点数量，纳入 `SHA256SUMS`。离线重打包按所选配置重新生成该文件，不修改源包。
+
+同一集群分发同一份包。内网通过 `bash package.sh` 管理根配置和 `configs/` 下的命名配置，默认输出到 `output/`。`bash package.sh generate-config` 从 `templates/` 创建配置或复制已有配置，默认生成独立令牌，复制时可通过 `--keep-token` 沿用原令牌。`bash package.sh repack` 校验发行资源，确认本地改动后为新包生成校验清单，只包含选中的部署配置并沿用其令牌。
+
+首次部署按 [新集群部署步骤](../src/client/features/install/k3s/offline/README.md#首次部署新集群) 配置并依次安装 server-init、其余 Server 和 Agent。已有集群扩容时，保留原集群参数及有效令牌，在 `nodes.conf` 末尾追加节点并重新打包，仅在新增节点安装。已有节点无需更新本机 K3s 配置、重启或重装。详见[已有集群扩容步骤](../src/client/features/install/k3s/offline/README.md#已有集群扩容)。
+
+### 终端下载
+
+安装页的离线下载命令获取版本目录中的 `download-k3s.sh`，以 `ORIGIN ARCH K3S HELM BUILD` 为参数，通过标准输入直接传递 JSON 格式的 `cluster.conf` 和 `nodes.conf`。生成命令时去除两份配置的注释和空行，保留完整配置值和有效节点清单，令牌字段留空。终端打包时从随版本发布的模板恢复配置注释。
+
+脚本需要 Bash、curl、jq、tar、OpenSSL、sha256sum 等命令，在本机生成共享令牌，使用包内配置解析器校验并统计节点，串行下载所选发行资源，验证官方 SHA-256 后生成与网页一致的 TAR。打包来源记录为 terminal。交互终端显示单文件进度，下载失败或中断时清理暂存，已有输出包得到保护。
 
 ## Docker 离线安装包
 

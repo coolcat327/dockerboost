@@ -17,7 +17,7 @@ if (url.endsWith('/docker-toolkit.json')) fs.writeFileSync(out, JSON.stringify($
 else fs.writeFileSync(out,'asset');
 `, {mode: 0o755});
     const helper = join(dir, '.download-docker.sh');
-    await writeFile(helper, await readFile(resolve(dockerDir, 'download.sh')));
+    await writeFile(helper, await readFile(resolve(dockerDir, '../download.sh')));
     const result = spawnSync('sh', [helper, 'https://example.com', 'x86_64', '28.1.1', '2.35.1', 'build', '{"data-root":"/srv/docker"}'], {cwd:dir, encoding:'utf8', env:{...process.env, PATH:`${join(dir,'bin')}:${process.env.PATH}`, TZ:'Asia/Shanghai', LOG:join(dir,'log')}});
     assert.equal(result.status, 0, result.stderr);
     const name = 'docker-offline-x86_64-docker-28.1.1-compose-2.35.1';
@@ -41,7 +41,7 @@ test('interactive download uses one progress bar and Ctrl+C stops the transfer',
   try {
     await mkdir(join(dir, 'bin'));
     const helper = join(dir, '.download-docker.sh');
-    await writeFile(helper, await readFile(resolve(dockerDir, 'download.sh')));
+    await writeFile(helper, await readFile(resolve(dockerDir, '../download.sh')));
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs'); const a=process.argv.slice(2), out=a[a.indexOf('-o')+1], url=a.at(-1);
 if (url.endsWith('/docker-toolkit.json')) fs.writeFileSync(out, JSON.stringify(${JSON.stringify(toolkit)}));

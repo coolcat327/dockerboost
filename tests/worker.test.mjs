@@ -395,7 +395,7 @@ test('digest blobs allow one-day browser caching while errors and upstream restr
 
 test('every GET API preserves explicit 405/Allow including HEAD without contacting upstream', async t => {
   t.mock.method(globalThis, 'fetch', () => { assert.fail('method rejection must happen before upstream work'); });
-  const paths = ['/api/install/k3s/catalog', '/api/install/k3s/asset', '/api/install/catalog', '/api/install/asset', '/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-script', '/api/share'];
+  const paths = ['/api/install/k3s/catalog', '/api/install/k3s/asset', '/api/install/k3s/helm/catalog', '/api/install/k3s/helm/asset', '/api/install/catalog', '/api/install/asset', '/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-script', '/api/share'];
   for (const path of paths) for (const method of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
     const response = await request(path, { method });
     assert.equal(response.status, 405, `${method} ${path}`);
@@ -690,4 +690,34 @@ test('K3s assets validate input, pin all sources to the release and stream cance
   const base = 'https://github.com/k3s-io/k3s/releases/download/v1.34.1%2Bk3s1/';
   assert.deepEqual(urls, [base + 'k3s-arm64', base + 'k3s-airgap-images-arm64.tar.zst', base + 'sha256sum-arm64.txt',
     'https://raw.githubusercontent.com/k3s-io/k3s/v1.34.1%2Bk3s1/install.sh']);
+});
+
+test('Helm catalog excludes prereleases and assets are pinned to the selected Linux architecture', async t => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url);
+    if (url.includes('api.github.com')) return Response.json([
+      { tag_name: 'v4.1.0', draft: false, prerelease: false },
+      { tag_name: 'v3.19.0', draft: false, prerelease: false },
+      { tag_name: 'v4.2.0-rc.1', draft: false, prerelease: true },
+      { tag_name: 'v4.2.0', draft: true, prerelease: false },
+      { tag_name: 'v2.17.0', draft: false, prerelease: false }
+    ]);
+    return new Response('helm', { headers: { 'Content-Length': '4' } });
+  });
+  const catalog = await request('/api/install/k3s/helm/catalog');
+  assert.deepEqual(await catalog.json(), { versions: ['v4.1.0', 'v3.19.0'] });
+  const path = '/api/install/k3s/helm/asset?arch=arm64&release=v4.1.0&kind=';
+  for (const kind of ['archive', 'checksums']) {
+    const response = await request(path + kind);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-length'), '4');
+    assert.equal(await response.text(), 'helm');
+  }
+  assert.deepEqual(urls, ['https://api.github.com/repos/helm/helm/releases?per_page=100',
+    'https://get.helm.sh/helm-v4.1.0-linux-arm64.tar.gz', 'https://get.helm.sh/helm-v4.1.0-linux-arm64.tar.gz.sha256sum']);
+  assert.equal((await request(path.replace('arm64', 'invalid') + 'archive')).status, 400);
+  assert.equal((await request(path.replace('v4.1.0', 'v4.1.0-rc.1') + 'archive')).status, 400);
+  assert.equal((await request(path + 'invalid')).status, 400);
+  assert.equal(urls.length, 3);
 });

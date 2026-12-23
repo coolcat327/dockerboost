@@ -49,11 +49,17 @@ test('versioned resources use the intended cache rules', async () => {
   const html = await readFile(new URL('dist/index.html', root), 'utf8');
   const version = html.match(/\/assets\/([A-Za-z0-9_-]+)\/app\.bundle\.js/)?.[1];
   assert.match(version || '', /^[a-z]{8}$/);
-  for (const name of ['download-images.sh', 'download-docker.sh', 'docker-icon.svg', 'github-icon.svg', 'app.css', 'image-export-worker.js', 'command-manual.json']) {
+  for (const name of ['download-images.sh', 'download-docker.sh', 'download-k3s.sh', 'docker-icon.svg', 'github-icon.svg', 'app.css', 'image-export-worker.js', 'command-manual.json']) {
     assert.ok((await readFile(new URL(`dist/assets/${version}/${name}`, root))).length > 0, name);
   }
-  for (const name of ['download-images.sh', 'download-docker.sh']) {
+  for (const name of ['download-images.sh', 'download-docker.sh', 'download-k3s.sh']) {
     await assert.rejects(access(new URL(`dist/${name}`, root)));
+  }
+  for (const kind of ['docker', 'k3s']) {
+    const kit = JSON.parse(await readFile(new URL(`dist/assets/${version}/${kind}-toolkit.json`, root), 'utf8'));
+    assert.ok(!Object.hasOwn(kit, 'download.sh'), 'terminal helper is a separate static resource');
+    assert.equal(await readFile(new URL(`dist/assets/${version}/download-${kind}.sh`, root), 'utf8'),
+      await readFile(new URL(`src/client/features/install/${kind}/download.sh`, root), 'utf8'));
   }
   await assert.rejects(access(new URL('dist/fonts', root)), { code: 'ENOENT' });
   const sourceFonts = await readdir(new URL('public/fonts/', root));

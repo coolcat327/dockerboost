@@ -18,7 +18,7 @@ export const feature = {
       panel.querySelector('.panel-kicker').textContent = active ? 'K3S INSTALLATION' : language.kicker;
       panel.querySelector('.panel-copy h2').textContent = active ? (en ? 'Offline K3s installation' : 'K3s 离线安装') : language.title;
       panel.querySelector('.panel-copy p').textContent = active
-        ? (en ? 'One offline bundle for a highly available embedded etcd cluster. Defaults to 3 servers and 1 agent.' : '一份离线包部署内置 etcd 高可用集群。默认 3 台 Server 和 1 台 Agent，Server 同时参与业务调度。')
+        ? (en ? 'Embedded etcd HA cluster with 3 servers and 1 agent by default. Servers also run workloads.' : '内置 etcd 高可用集群，默认 3 台 Server 和 1 台 Agent，Server 也参与工作负载调度。')
         : language.description;
       k3s?.setLanguage(en);
     }

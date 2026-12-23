@@ -1,6 +1,8 @@
     # 每行 KEY=value，不加引号或行尾注释。所有节点共用，权限 600。
     # 集群密钥，首次部署后请安全备份，扩容时务必保持不变。
 K3S_TOKEN=
+    # Helm CLI 版本，none 跳过安装；仅可选择本包携带的版本。
+HELM_VERSION=none
     # VIP 或固定 IPv4，留空自动使用 nodes.conf 中 server-init 的 IP，端口 6443。
 K3S_ENDPOINT=
     # 持久数据根目录，包含容器镜像、etcd 和快照。使用绝对路径。

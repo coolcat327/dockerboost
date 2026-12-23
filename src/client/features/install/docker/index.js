@@ -6,6 +6,7 @@ import { clearDownloadCaches } from '../../../common/browser-download-task.js';
 import { createDownloadProgress } from '../../../common/download-progress.js';
 import { messages } from '../messages.js';
 import { shareInstallConfig } from '../share.js';
+import { packageTree } from '../package-tree.js';
 
 const translations = {
   'zh-CN': {
@@ -67,7 +68,12 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
   const bundleName = () => `docker-offline-${selectedArch}-docker-${docker.value}-compose-${composeVersion}`;
   const renderPackage = () => {
     panel.querySelector('#install-package-name').textContent = docker.value ? `${bundleName()}.tar` : text.package;
-    panel.querySelector('#install-package-tree').textContent = docker.value ? `${bundleName()}/\n├── readme.md\n├── dist-info.txt\n├── scripts/common.sh\n├── docker-${docker.value}.tgz\n├── docker-compose\n├── daemon.json\n├── docker.service\n├── install_docker.sh\n├── uninstall_docker.sh\n└── SHA256SUMS` : text.waiting;
+    const preview = panel.querySelector('#install-package-tree');
+    preview.classList.toggle('has-directory-tree', !!docker.value);
+    preview.textContent = docker.value ? packageTree(bundleName(), [
+      'readme.md', 'dist-info.txt', 'scripts/common.sh', `docker-${docker.value}.tgz`,
+      'docker-compose', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'SHA256SUMS'
+    ]) : text.waiting;
   };
   const json = async (url, options) => {
     const response = await fetch(url, options);

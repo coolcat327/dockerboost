@@ -33,8 +33,14 @@ export async function downloadBundle({ filename, signal, progress, text, plan })
         if (!response.ok) throw new Error(`${text.failed}: ${name} (${response.status})`);
       }));
       await Promise.all(requests);
-      const sizes = responses.map(response => Number(response.headers.get('content-length')));
-      const expected = sizes.every(size => size > 0) ? sizes.reduce((sum, size) => sum + size, 0) : 0;
+      const sizes = responses.map(response => {
+        const length = response.headers.get('content-length');
+        const encoding = response.headers.get('content-encoding');
+        const size = Number(length);
+        return length !== null && (!encoding || encoding === 'identity') && Number.isSafeInteger(size) && size >= 0 ? size : null;
+      });
+      const expectedSize = () => sizes.every(size => size !== null) ? sizes.reduce((sum, size) => sum + size, 0) : 0;
+      let expected = expectedSize();
       for (const [index, [, name]] of assets.entries()) {
         attemptSignal.throwIfAborted();
         progress.update({ phase: 'download', name, completed: total, total: expected });
@@ -43,7 +49,7 @@ export async function downloadBundle({ filename, signal, progress, text, plan })
         const storageName = name.includes('/') ? `asset-${index}` : name;
         const fileHandle = await job.getFileHandle(storageName, { create: true });
         const hash = new Sha256();
-        await writeOpfsStream(fileHandle, r.body, {
+        const received = await writeOpfsStream(fileHandle, r.body, {
           signal: attemptSignal,
           onChunk(value) {
             total += value.byteLength; hash.update(value);
@@ -51,6 +57,14 @@ export async function downloadBundle({ filename, signal, progress, text, plan })
           }
         });
 
+        // A chunked asset may have no Content-Length (for example the K3s installer).
+        // Once read, its actual size contributes to the combined download total.
+        sizes[index] = received;
+        const updatedExpected = expectedSize();
+        if (updatedExpected !== expected) {
+          expected = updatedExpected;
+          progress.update({ phase: 'download', name, completed: total, total: expected });
+        }
         hashes.set(name, hash.hex());
         entries.push([name, await fileHandle.getFile()]);
       }

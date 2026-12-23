@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
-import { createPlan, configuration, templateDefaults } from '../src/client/features/install/k3s/bundle.js';
+import { createPlan, configuration, templateDefaults, terminalConfiguration } from '../src/client/features/install/k3s/bundle.js';
 
 import { encodeInstallShare, restoreInstallShare } from '../src/client/features/install/share.js';
 import { writeArchive } from '../src/client/features/download/archive-format.js';
+import { downloadBundle } from '../src/client/features/install/download.js';
 import { expandNodes, network, nextSerial } from '../src/client/features/install/k3s/nodes.js';
 
 const dir = 'src/client/features/install/k3s/offline';
@@ -32,6 +33,10 @@ async function fixture(t, overrides = {}) {
   const binaries = [arch === 'arm64' ? 'k3s-arm64' : 'k3s', `k3s-airgap-images-${arch}.tar.zst`];
   files[`release/sha256sum-${arch}.txt`] = binaries
     .map(name => digest(files['release/' + name]) + '  ' + name + '\n').join('');
+  if (overrides.helm && overrides.helm !== 'none') {
+    const name = `helm-${overrides.helm}-linux-${arch}.tar.gz`;
+    files[`release/${name}.sha256sum`] = `${digest(files[`release/${name}`])}  ${name}\n`;
+  }
   const lines = [];
   for (const [name, data] of Object.entries(files)) {
     writeFileSync(join(cwd, name), data, { mode: plan.modes[name] || 0o644 });
@@ -83,6 +88,158 @@ test('one local cluster token per download, stable through retries, both upstrea
   await plan.verify(entries, hashes);
   for (const name of [binary, images]) {
     await assert.rejects(plan.verify(entries, new Map(hashes).set(name, 'bad')), /mismatch/);
+  }
+});
+
+for (const helm of ['none', 'v4.1.0']) test(`terminal K3s helper downloads, verifies and packages the selected configuration (Helm: ${helm})`, async t => {
+  const settings = { ...options, helm };
+  if (helm !== 'none') settings.nodes += '\nk3s-agent-002|192.168.10.15|agent';
+  const { cwd, plan, files } = await fixture(t, settings);
+  mkdirSync(join(cwd, 'bin'));
+  const assets = Object.fromEntries(plan.assets.map(([url, name]) => {
+    const parsed = new URL(url, 'https://example.com');
+    return [parsed.pathname + ':' + parsed.searchParams.get('kind'), files[name]];
+  }));
+  writeFileSync(join(cwd, 'bin/curl'), `#!${process.execPath}
+const fs = require('node:fs'); const args=process.argv.slice(2), url=new URL(args.at(-1)), output=args[args.indexOf('-o')+1];
+const kind=args.find(value=>value.startsWith('kind='))?.slice(5);
+const assets=${JSON.stringify(assets)};
+fs.writeFileSync(output, url.pathname.endsWith('/k3s-toolkit.json') ? JSON.stringify(${JSON.stringify(toolkit)}) : process.env.CORRUPT && kind==='binary' ? 'wrong' : assets[url.pathname+':'+kind]);
+`, { mode: 0o755 });
+  const helper = join(cwd, '.download-k3s.sh');
+  const config = terminalConfiguration(toolkit, settings);
+  assert.doesNotMatch(config['cluster.conf'], /^\s*#/m);
+  assert.doesNotMatch(config['nodes.conf'], /^\s*#/m);
+  const run = corrupt => {
+    writeFileSync(helper, readFileSync(join(dir, '../download.sh')));
+    return spawnSync('bash', [helper, 'https://example.com', settings.arch, settings.release, settings.helm, 'build'], {
+      cwd, input: JSON.stringify(config), encoding: 'utf8', env: { ...process.env, CORRUPT: corrupt ? '1' : '', PATH: `${join(cwd, 'bin')}:${process.env.PATH}` }
+    });
+  };
+  const failed = run(true);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /官方 SHA-256 不匹配/);
+  assert.ok(!readdirSync(cwd).includes(plan.filename));
+  assert.ok(!readdirSync(cwd).some(name => name.startsWith('.dockerboost-install.')));
+  const result = run(false);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(spawnSync('tar', ['-xf', plan.filename], { cwd }).status, 0);
+  const root = join(cwd, 'k3s-offline');
+  assert.equal(spawnSync('sha256sum', ['-c', 'SHA256SUMS'], { cwd: root }).status, 0);
+  assert.match(readFileSync(join(root, 'cluster.conf'), 'utf8'), /^K3S_TOKEN=[a-f0-9]{64}$/m);
+  assert.equal(readFileSync(join(root, 'cluster.conf'), 'utf8').replace(/^K3S_TOKEN=.*$/m, 'K3S_TOKEN='), configuration(toolkit, settings, '')['cluster.conf']);
+  assert.ok(readFileSync(join(root, 'cluster.conf'), 'utf8').split('\n').includes(`HELM_VERSION=${helm}`));
+  assert.equal(readdirSync(join(root, 'release')).includes('HELM_VERSION'), helm !== 'none');
+  assert.equal(readFileSync(join(root, 'nodes.conf'), 'utf8'), files['nodes.conf']);
+  assert.match(readFileSync(join(root, 'dist-info.txt'), 'utf8'), /^source=terminal$/m);
+  assert.ok(!readdirSync(cwd).includes('.download-k3s.sh'));
+});
+
+test('optional Helm archive is pinned, verified and preserved through offline repacking', async t => {
+  const helm = 'v4.1.0';
+  const { cwd, run, plan, files } = await fixture(t, { helm });
+  const archive = `release/helm-${helm}-linux-arm64.tar.gz`;
+  assert.ok(createPlan({ ...options, arch: 'amd64', helm }, toolkit)().assets.some(([, name]) => name === `release/helm-${helm}-linux-amd64.tar.gz`));
+  assert.match(plan.filename, /-helm-v4\.1\.0\.tar$/);
+  assert.equal(files['release/HELM_VERSION'], `${helm}\n`);
+  assert.match(files['cluster.conf'], /^HELM_VERSION=v4\.1\.0$/m);
+  assert.match(plan.assets.find(([, name]) => name === archive)[0], /\/helm\/asset\?arch=arm64&release=v4\.1\.0&kind=archive/);
+  const entries = Object.entries(files).map(([name, data]) => [name, new Blob([data])]);
+  const hashes = new Map(plan.assets.map(([, name]) => [name, digest(files[name])]));
+  await plan.verify(entries, hashes);
+  await assert.rejects(plan.verify(entries, new Map(hashes).set(archive, 'bad')), /SHA-256 mismatch/);
+  const result = run('bash package.sh repack . helm.tar && mkdir expanded && tar -xf helm.tar -C expanded && cd expanded/k3s-offline && sha256sum -c SHA256SUMS');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(cwd, 'expanded/k3s-offline', archive), 'utf8'), files[archive]);
+  assert.match(readFileSync(join(cwd, 'expanded/k3s-offline/dist-info.txt'), 'utf8'), /^helm=v4\.1\.0$/m);
+  writeFileSync(join(cwd, 'cluster.conf'), files['cluster.conf'].replace(helm, 'v3.19.0'));
+  assert.match(run('bash package.sh repack --check .').stderr, /本包没有配置的 Helm 版本/);
+  writeFileSync(join(cwd, 'cluster.conf'), files['cluster.conf'].replace(helm, 'none'));
+  assert.equal(run('bash package.sh repack --check .').status, 0);
+  writeFileSync(join(cwd, archive), 'corrupt');
+  assert.match(run('bash package.sh repack --check .').stderr, /Helm 官方 SHA-256 不匹配/);
+});
+
+test('Helm CLI installs locally, skips identical binaries and honors disabled or legacy configs', async t => {
+  const helm = 'v3.19.0';
+  const { cwd, run, files } = await fixture(t, { helm });
+  const archive = `release/helm-${helm}-linux-arm64.tar.gz`;
+  mkdirSync(join(cwd, 'linux-arm64'));
+  mkdirSync(join(cwd, 'bin'));
+  const binary = '#!/bin/sh\necho v3.19.0\n';
+  writeFileSync(join(cwd, 'linux-arm64/helm'), binary);
+  assert.equal(run(`tar -czf ${archive} linux-arm64/helm`).status, 0);
+  writeFileSync(join(cwd, archive + '.sha256sum'), `${digest(readFileSync(join(cwd, archive)))}  ${archive.split('/').pop()}\n`);
+  const install = () => run(`source scripts/common.sh; load_config .; bundle_layout
+command() { if [[ $* == '-v helm' ]]; then return 1; fi; builtin command "$@"; }
+${process.platform === 'darwin' ? 'ln() { shift; command ln "$@"; }' : ''}
+install_helm "$PWD/bin/helm"`);
+  const first = install();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(readFileSync(join(cwd, 'bin/helm'), 'utf8'), binary);
+  assert.equal(statSync(join(cwd, 'bin/helm')).mode & 0o777, 0o755);
+  const second = install();
+  assert.equal(second.status, 0, second.stderr);
+  assert.deepEqual(readdirSync(join(cwd, 'bin')), ['helm']);
+  writeFileSync(join(cwd, 'bin/helm'), 'existing');
+  assert.match(install().stderr, /已有不同的 Helm/);
+  assert.equal(readFileSync(join(cwd, 'bin/helm'), 'utf8'), 'existing');
+  writeFileSync(join(cwd, 'cluster.conf'), files['cluster.conf'].replace(/^HELM_VERSION=.*\n/m, ''));
+  assert.equal(install().status, 0);
+  assert.equal(readFileSync(join(cwd, 'bin/helm'), 'utf8'), 'existing');
+});
+
+test('K3s download becomes determinate after the installer without Content-Length is received', async t => {
+  const { plan, files } = await fixture(t);
+  const bodies = new Map(plan.assets.map(([url, name]) => [url, Buffer.from(files[name])]));
+  const expected = [...bodies.values()].reduce((size, bytes) => size + bytes.length, 0);
+  const installer = 'release/install-official.sh';
+  const binary = 'release/k3s-arm64';
+  const images = 'release/k3s-airgap-images-arm64.tar.zst';
+
+  t.mock.method(globalThis, 'fetch', async url => {
+    const bytes = bodies.get(url);
+    const headers = url.includes('kind=installer') ? {} : { 'Content-Length': String(bytes.length) };
+    return new Response(bytes, { headers });
+  });
+  const stored = new Map();
+  const job = { async getFileHandle(name) { return {
+    async createWritable() {
+      const chunks = [];
+      return { async write(bytes) { chunks.push(bytes.slice()); },
+        async close() { stored.set(name, new Blob(chunks)); }, async abort() {} };
+    },
+    async getFile() { return stored.get(name); }
+  }; } };
+  const jobs = { async *entries() {}, async getDirectoryHandle() { return job; }, async removeEntry() {} };
+  const root = { async *entries() {}, async getDirectoryHandle(name) {
+    if (name === 'dockerboost-downloads') return jobs;
+    throw new DOMException('Missing', 'NotFoundError');
+  } };
+  const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { async getDirectory() { return root; } } });
+  t.after(() => storage ? Object.defineProperty(navigator, 'storage', storage) : delete navigator.storage);
+  const document = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { body: { append() {} }, createElement() { return { click() {}, remove() {} }; } };
+  t.after(() => document ? Object.defineProperty(globalThis, 'document', document) : delete globalThis.document);
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', callback => { timers.push(callback); return 0; });
+
+  const updates = [];
+  let completed = false;
+  const progress = { start() {}, update(event) { updates.push(event); }, complete() { completed = true; }, retry() { assert.fail('unexpected retry'); } };
+  try {
+    await downloadBundle({ filename: plan.filename, signal: new AbortController().signal, progress, text: {}, plan: () => plan });
+    assert.ok(completed);
+    assert.ok(updates.some(event => event.name === installer && event.total === 0));
+    const binaryUpdates = updates.filter(event => event.name === binary);
+    assert.ok(binaryUpdates.length > 0);
+    assert.ok(binaryUpdates.every(event => event.total === expected), 'binary must use the exact combined total, including the measured installer size');
+    const imageUpdates = updates.filter(event => event.name === images);
+    assert.ok(imageUpdates.every(event => event.total === expected));
+    assert.equal(imageUpdates.at(-1).completed, expected);
+  } finally {
+    for (const callback of timers) callback();
   }
 });
 
@@ -148,7 +305,7 @@ test('offline config generation and repack preserve edited settings and keep unr
   assert.equal(archive.status, 0, archive.stderr);
   const path = join(cwd, 'extract/k3s-offline');
   const webInfo = files['dist-info.txt'];
-  assert.match(webInfo, /^package=k3s-offline\nsource=web\npacked_at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d\ntimezone=.+\nrelease=v1\.34\.1\+k3s1\narch=arm64\nnodes=4\nservers=3\nagents=1\n$/);
+  assert.match(webInfo, /^package=k3s-offline\nsource=web\npacked_at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d\ntimezone=.+\nrelease=v1\.34\.1\+k3s1\narch=arm64\nhelm=none\nnodes=4\nservers=3\nagents=1\n$/);
   assert.equal(readFileSync(join(cwd, 'dist-info.txt'), 'utf8'), webInfo);
   const info = readFileSync(join(path, 'dist-info.txt'), 'utf8');
   assert.match(info, /^packed_at=.+\+05:45\ntimezone=.+$/m);
@@ -479,6 +636,8 @@ test('installation share accepts only valid configuration fields, round trips K3
     nodes: defaults.nodes + '\nk3s-gpu-{001}|192.168.20.1-10|agent' };
   const hash = encodeInstallShare('k3s', { ...settings, K3S_TOKEN: 'secret-token' });
   assert.deepEqual(restoreInstallShare(hash), { mode: 'k3s', options: settings });
+  assert.deepEqual(restoreInstallShare(hash.replace('&helm=none', '')), { mode: 'k3s', options: settings });
+  assert.equal(restoreInstallShare(hash.replace('helm=none', 'helm=v2.1.0')), null);
   assert.doesNotMatch(hash, /token/i);
   assert.equal(restoreInstallShare(hash + '&K3S_TOKEN=secret-token'), null);
   assert.equal(restoreInstallShare(hash + '&arch=amd64'), null);
@@ -488,7 +647,7 @@ test('installation share accepts only valid configuration fields, round trips K3
   assert.equal(restoreInstallShare('#install?v=1&mode=unknown'), null);
 });
 
-for (const restore of [false, true]) test(`K3s editor is usable before catalog, after errors and across retries (shared: ${restore})`, async t => {
+for (const restore of [false, true, 'missing-helm']) test(`K3s editor is usable before catalog, after errors and across retries (shared: ${restore})`, async t => {
   const { initK3s } = await import('../src/client/features/install/k3s/index.js');
   const elements = new Map();
   function get(selector) {
@@ -506,9 +665,10 @@ for (const restore of [false, true]) test(`K3s editor is usable before catalog, 
     [name, { ...get(name), name, value: name === 'arch' ? value : '' }]));
   get('form').elements = fields;
   get('form').reportValidity = () => true;
+  get('form').checkValidity = () => true;
   get('form').querySelectorAll = () => Object.values(fields);
   const copied = [];
-  const shared = restore ? { ...options, arch: 'amd64', release: 'v1.36.4+k3s2', endpoint: '192.168.10.100', dir: '/srv/k3s', snapshots: 'false' } : undefined;
+  const shared = restore ? { ...options, arch: 'amd64', release: 'v1.36.4+k3s2', helm: restore === 'missing-helm' ? 'v3.18.0' : 'v3.19.0', endpoint: '192.168.10.100', dir: '/srv/k3s', snapshots: 'false' } : undefined;
   const globals = {
     window: { location: { origin: 'https://example.com', pathname: '/', search: '' } },
     navigator: { clipboard: { async writeText(url) { copied.push(url); } } },
@@ -529,8 +689,9 @@ for (const restore of [false, true]) test(`K3s editor is usable before catalog, 
   const requests = t.mock.method(globalThis, 'fetch', () => pending.promise);
   const ui = initK3s(get('panel'), { shared });
   ui.setLanguage(false);
-  assert.equal(requests.mock.callCount(), 1);
+  assert.equal(requests.mock.callCount(), 2);
   assert.match(requests.mock.calls[0].arguments[0], /k3s\/catalog/);
+  assert.match(requests.mock.calls[1].arguments[0], /k3s\/helm\/catalog/);
   assert.equal(get('.k3s-group-list').children.length, 3);
   assert.equal(fields.nodes.value, defaults.nodes);
   if (shared) {
@@ -543,7 +704,7 @@ for (const restore of [false, true]) test(`K3s editor is usable before catalog, 
   assert.ok(get('[type=submit]').disabled);
   fields.dir.value = '/data/edited';
   get('form').listeners.input();
-  assert.match(get('[aria-labelledby=k3s-config]').textContent, /data\/edited/);
+  assert.equal(get('#k3s-copy-command').disabled, true);
   pending.resolve(new Response(null, { status: 503 }));
   await new Promise(resolve => setImmediate(resolve));
   const reload = get('[data-label=retry]');
@@ -552,17 +713,55 @@ for (const restore of [false, true]) test(`K3s editor is usable before catalog, 
   ui.setLanguage(true);
   assert.match(fields.release.options[0].textContent, /Try again/);
   let versions = ['bad'];
-  requests.mock.mockImplementation(async () => Response.json({ versions }));
+  requests.mock.mockImplementation(async url => Response.json({ versions: url.includes('/helm/') ? ['v4.1.0', 'v3.19.0'] : versions }));
   await reload.listeners.click();
   assert.ok(get('[type=submit]').disabled);
   versions = ['v1.37.3+k3s1', 'v1.36.4+k3s2'];
   await reload.listeners.click();
   assert.equal(fields.release.value, shared?.release || versions[0]);
+  if (restore === 'missing-helm') {
+    assert.equal(fields.helm.value, '');
+    assert.ok(get('[type=submit]').disabled);
+  } else {
+    assert.equal(fields.helm.value, shared?.helm || 'none');
+  }
+  fields.helm.value = 'v4.1.0';
+  get('form').listeners.change();
   fields.release.value = versions[1];
   await reload.listeners.click();
   assert.equal(fields.release.value, versions[1]);
+  assert.equal(fields.helm.value, 'v4.1.0');
   assert.equal(fields.dir.value, '/data/edited');
+  assert.match(get('#k3s-command').textContent, /download-k3s\.sh.*v4\.1\.0/);
+  assert.match(get('#k3s-command').textContent, /K3S_DATA_DIR=\/data\/edited/);
+  assert.doesNotMatch(get('#k3s-command').textContent, /K3S_TOKEN=[a-f0-9]{64}/);
   assert.ok(!get('[type=submit]').disabled);
+  const packageTree = () => get('[aria-labelledby=k3s-package]').textContent;
+  assert.match(packageTree(), /^k3s-offline\/\n/);
+  assert.match(packageTree(), /^├── scripts\/$/m);
+  assert.match(packageTree(), /^│   [├└]── common\.sh$/m);
+  assert.match(packageTree(), /^├── templates\/$/m);
+  assert.match(packageTree(), /^│   [├└]── cluster\.conf\.example$/m);
+  assert.match(packageTree(), /^├── release\/$/m);
+  assert.match(packageTree(), /^│   [├└]── HELM_VERSION$/m);
+  assert.match(packageTree(), /^│   [├└]── helm-v4\.1\.0-linux-(arm64|amd64)\.tar\.gz$/m);
+  assert.match(packageTree(), /└── SHA256SUMS$/);
+  fields.helm.value = 'none';
+  get('form').listeners.change();
+  assert.doesNotMatch(packageTree(), /HELM_VERSION|helm-v4\.1\.0-linux/);
+  fields.helm.value = 'v4.1.0';
+  get('form').listeners.change();
+  if (!restore) {
+    fields.nodes.value = '# custom note\n' + defaults.nodes + '\n\n # extra note\nk3s-agent-002|192.168.10.15|agent';
+    get('form').listeners.input();
+    const command = get('#k3s-command').textContent;
+    const payload = JSON.parse(command.split('\n')[1]);
+    assert.equal(payload['nodes.conf'], defaults.nodes + '\nk3s-agent-002|192.168.10.15|agent\n');
+    assert.doesNotMatch(payload['cluster.conf'], /^\s*#/m);
+    assert.doesNotMatch(command, /custom note|extra note|--config-gzip|--config-file/);
+    fields.nodes.value = defaults.nodes;
+    get('form').listeners.input();
+  }
   const calls = requests.mock.callCount();
   await get('[data-label=share]').listeners.click();
   assert.equal(requests.mock.callCount(), calls);
@@ -570,5 +769,6 @@ for (const restore of [false, true]) test(`K3s editor is usable before catalog, 
   assert.equal(restored.mode, 'k3s');
   assert.equal(restored.options.dir, '/data/edited');
   assert.equal(restored.options.release, versions[1]);
+  assert.equal(restored.options.helm, 'v4.1.0');
   assert.equal(restored.options.endpoint, shared?.endpoint || '');
 });

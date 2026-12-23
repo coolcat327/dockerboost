@@ -69,6 +69,9 @@ repack() (
       official=$(awk -v f="${file##*/}" '$2==f {print $1}' "release/sha256sum-$ARCH.txt")
       [[ $hash == "$official" ]] || die "官方 SHA-256 不匹配：$file"
     fi
+    if [[ $file == "$HELM_ARCHIVE" ]]; then
+      [[ $hash == "$(helm_checksum)" ]] || die "Helm 官方 SHA-256 不匹配：$file"
+    fi
     if ! grep -Fxq "$hash  $file" SHA256SUMS; then
       case $file in
         release/*) die "发行资源已更改：$file" ;;
@@ -117,6 +120,7 @@ packed_at=${packed_at%??}:${packed_at#"${packed_at%??}"}
 timezone=${stamp##* }
 release=$RELEASE
 arch=$ARCH
+helm=$HELM_VERSION
 nodes=${#NAMES[@]}
 servers=$SERVERS
 agents=$((${#NAMES[@]}-SERVERS))
@@ -162,7 +166,7 @@ new_name() {
 
 summary() {
   load_config "$1"
-  printf '%s · %s:6443 · ' "$1" "$ENDPOINT"
+  printf '%s · %s:6443 · Helm %s · ' "$1" "$ENDPOINT" "$HELM_VERSION"
   node_summary
 }
 

@@ -58,20 +58,22 @@ for (const name of ['readme.md', 'daemon.json', 'docker.service', 'install_docke
   dockerKit[name] = await readFile(resolve(dockerDir, name), 'utf8');
 }
 await writeFile(resolve(assetDir, 'docker-toolkit.json'), JSON.stringify(dockerKit));
-await cp(resolve(dockerDir, 'download.sh'), resolve(assetDir, 'download-docker.sh'));
+await cp(resolve(dockerDir, '../download.sh'), resolve(assetDir, 'download-docker.sh'));
 
+const k3sDir = resolve(root, 'src/client/features/install/k3s/offline');
 const toolkit = {};
 for (const name of [
   'README.md', 'install.sh', 'uninstall.sh', 'package.sh',
   'scripts/common.sh', 'scripts/server-install.sh', 'scripts/agent-install.sh', 'scripts/nodes.sh', 'scripts/set-hostname.sh',
   'templates/cluster.conf.example', 'templates/nodes.conf.example'
 ]) {
-  toolkit[name] = await readFile(resolve(root, 'src/client/features/install/k3s/offline', name), 'utf8');
+  toolkit[name] = await readFile(resolve(k3sDir, name), 'utf8');
 }
 if (!/^K3S_TOKEN=$/m.test(toolkit['templates/cluster.conf.example']) || /^K3S_TOKEN=.+$/m.test(toolkit['templates/cluster.conf.example'])) {
   throw new Error('Leave K3S_TOKEN empty in cluster.conf.example');
 }
 await writeFile(resolve(assetDir, 'k3s-toolkit.json'), JSON.stringify(toolkit));
+await cp(resolve(k3sDir, '../download.sh'), resolve(assetDir, 'download-k3s.sh'));
 
 const buildOptions = {
   absWorkingDir: root,

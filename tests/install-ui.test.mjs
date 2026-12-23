@@ -25,6 +25,10 @@ test('installation switches all labels and command hints without losing versions
   assert.equal(panel.querySelector('#install-status').textContent,'Versions ready.');
   assert.match(panel.querySelector('#install-package-tree').textContent,/docker-28.1.1.tgz/);
   assert.match(panel.querySelector('#install-package-tree').textContent,/readme.md/);
+  assert.match(panel.querySelector('#install-package-tree').textContent, /^docker-offline-x86_64-docker-28\.1\.1-compose-2\.35\.1\/\n/);
+  assert.match(panel.querySelector('#install-package-tree').textContent, /^├── scripts\/\n│   └── common\.sh$/m);
+  assert.doesNotMatch(panel.querySelector('#install-package-tree').textContent, /scripts\/common\.sh/);
+  assert.match(panel.querySelector('#install-package-tree').textContent, /└── SHA256SUMS$/);
   assert.equal(panel.querySelector('#install-package-name').textContent, 'docker-offline-x86_64-docker-28.1.1-compose-2.35.1.tar');
   assert.match(labels[4].innerHTML, /Download on an online Linux host/);
   assert.equal(panel.querySelector('[data-copy="install-command"]').disabled, false);
@@ -37,6 +41,7 @@ test('installation switches all labels and command hints without losing versions
   assert.equal(panel.querySelector('#install-docker').value,'28.1.1');
   panel.querySelector('#install-docker').value = '27.0.0';
   panel.querySelector('#install-docker').listeners.change();
+  assert.match(panel.querySelector('#install-package-tree').textContent, /├── docker-27\.0\.0\.tgz/);
   assert.match(panel.querySelector('#install-command').textContent, /'27\.0\.0'/);
   assert.doesNotMatch(panel.querySelector('#install-command').textContent, /expires=|24 小时/);
   assert.equal(labels[2].innerHTML, '下载');

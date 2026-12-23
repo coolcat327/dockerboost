@@ -33,6 +33,7 @@ network() {
 
 load_cluster() {
   local file=$1 line key value seen=' ' start end pod_start pod_end dns
+  HELM_VERSION=none
   [[ -s $file ]] || die "缺少 $file"
   # Parse assignments as data. Never source a user-edited configuration.
   while IFS= read -r line || [[ -n $line ]]; do
@@ -43,6 +44,7 @@ load_cluster() {
     value=${line#*=}
     case $key in
       K3S_TOKEN) (( ${#value} >= 16 && ${#value} <= 512 )) && [[ $value =~ ^[A-Za-z0-9._:+/@=-]+$ ]] || die "K3S_TOKEN 需 16 至 512 个有效字符" ;;
+      HELM_VERSION) [[ $value == none || $value =~ ^v[34]\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "HELM_VERSION 无效" ;;
       K3S_ENDPOINT) [[ -z $value ]] || ipv4 "$value" || die "接入地址必须是 IPv4" ;;
       K3S_DATA_DIR) [[ $value =~ ^(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$ ]] || die "无效的数据目录" ;;
       CERT_DAYS|SNAPSHOT_RETENTION) [[ $value =~ ^[1-9][0-9]{0,4}$ ]] || die "$key 必须为 1 至 99999" ;;
@@ -92,6 +94,16 @@ bundle_layout() {
     scripts/common.sh scripts/server-install.sh scripts/agent-install.sh scripts/nodes.sh scripts/set-hostname.sh
     templates/cluster.conf.example templates/nodes.conf.example
     release/VERSION release/install-official.sh "release/sha256sum-$ARCH.txt" "$BINARY" "$IMAGES")
+  HELM_RELEASE=none
+  HELM_ARCHIVE=''
+  if [[ -e release/HELM_VERSION || -L release/HELM_VERSION ]]; then
+    [[ -s release/HELM_VERSION && ! -L release/HELM_VERSION ]] || die "无效文件：release/HELM_VERSION"
+    HELM_RELEASE=$(<release/HELM_VERSION)
+    [[ $HELM_RELEASE =~ ^v[34]\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "包内 Helm 版本无效"
+    HELM_ARCHIVE="release/helm-$HELM_RELEASE-linux-$ARCH.tar.gz"
+    FILES+=(release/HELM_VERSION "$HELM_ARCHIVE" "$HELM_ARCHIVE.sha256sum")
+  fi
+  [[ ${HELM_VERSION:-none} == none || $HELM_VERSION == "$HELM_RELEASE" ]] || die "本包没有配置的 Helm 版本：$HELM_VERSION"
   local file manifest
   local required=("${FILES[@]}" dist-info.txt)
   for file in "${required[@]}" SHA256SUMS; do
@@ -99,15 +111,50 @@ bundle_layout() {
   done
   # Refuse a truncated manifest, even if all remaining lines verify.
   manifest=$(awk '{print $2}' SHA256SUMS)
+  if [[ $HELM_RELEASE == none ]] && grep -Fqx 'release/HELM_VERSION' <<< "$manifest"; then
+    die "缺少 release/HELM_VERSION"
+  fi
   for file in "${required[@]}"; do
     grep -Fqx -- "$file" <<< "$manifest" || die "校验清单缺少 $file"
   done
+}
+
+helm_checksum() {
+  awk -v name="${HELM_ARCHIVE##*/}" '$2 == name || $2 == "*" name { print $1 }' "$HELM_ARCHIVE.sha256sum"
 }
 
 bundle_files() {
   bundle_layout
   sha256sum -c SHA256SUMS || die "离线包校验失败"
 }
+
+install_helm() (
+  [[ $HELM_VERSION != none ]] || exit 0
+  require tar cmp chmod ln mktemp mkdir
+  local hash expected existing target=${1:-/usr/local/bin/helm}
+  hash=$(sha256sum "$HELM_ARCHIVE")
+  expected=$(helm_checksum)
+  [[ ${hash%% *} == "$expected" ]] || die "Helm 官方 SHA-256 不匹配"
+  mkdir -p -m 755 -- "${target%/*}"
+  temp=$(mktemp -d "${target%/*}/.dockerboost-helm.XXXXXXXX")
+  trap 'rm -rf -- "$temp"' EXIT
+  tar -xOzf "$HELM_ARCHIVE" "linux-$ARCH/helm" > "$temp/helm" || die "Helm 解包失败"
+  [[ -s $temp/helm ]] || die "Helm 二进制为空"
+  chmod 755 "$temp/helm"
+  existing=$(command -v helm || true)
+  if [[ -n $existing ]]; then
+    cmp -s "$temp/helm" "$existing" || die "已有不同的 Helm：$existing，请先处理"
+    echo "已存在相同的 Helm $HELM_VERSION：$existing"
+    exit 0
+  fi
+  if [[ -e $target || -L $target ]]; then
+    [[ -f $target && -x $target ]] && cmp -s "$temp/helm" "$target" || die "已有不同的 Helm 或文件不可执行：$target，请先处理"
+    echo "已存在相同的 Helm $HELM_VERSION：$target"
+    exit 0
+  fi
+  ln -T -- "$temp/helm" "$target" || die "Helm 安装失败：$target"
+  echo "Helm $HELM_VERSION 已就绪：$target"
+)
 
 check_space() {
   local path=$1 needed=$2 free
@@ -219,6 +266,7 @@ main() {
   echo "Pod $POD_CIDR  Service $SERVICE_CIDR  DNS $CLUSTER_DNS"
   echo "Traefik=$TRAEFIK ServiceLB=$SERVICELB local-storage=$LOCAL_STORAGE metrics-server=$METRICS_SERVER"
   echo "etcd 快照=$ETCD_SNAPSHOTS  间隔 $SNAPSHOT_HOURS 小时  保留 $SNAPSHOT_RETENTION 份"
+  echo "Helm=$HELM_VERSION"
   if [[ $yes != true ]]; then
     read -r -p '确认安装？[y/N] ' answer || die "已取消"
     [[ $answer == y || $answer == Y ]] || die "已取消"
@@ -226,6 +274,7 @@ main() {
   if [[ $expected == auto ]]; then
     if [[ $ROLE == agent ]]; then source ./scripts/agent-install.sh; else source ./scripts/server-install.sh; fi
   fi
+  install_helm
   run_role
   if [[ $yes == true ]]; then
     echo "已保留原主机名。后续可执行 sudo bash scripts/set-hostname.sh 进行修改。"
