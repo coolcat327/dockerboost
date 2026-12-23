@@ -692,21 +692,49 @@ test('K3s assets validate input, pin all sources to the release and stream cance
     'https://raw.githubusercontent.com/k3s-io/k3s/v1.34.1%2Bk3s1/install.sh']);
 });
 
-test('Helm catalog excludes prereleases and assets are pinned to the selected Linux architecture', async t => {
+test('Helm catalog merges official latest markers with maintained history without GitHub API requests', async t => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(new URL(url));
+    return new Response(url.includes('helm4-latest-version') ? 'v4.4.0\n' : 'v3.22.2\n');
+  });
+  const catalog = await request('/api/install/k3s/helm/catalog');
+  assert.equal(catalog.status, 200);
+  const { versions } = await catalog.json();
+  assert.deepEqual(versions.slice(0, 2), ['v4.4.0', 'v3.22.2']);
+  assert.ok(versions.includes('v4.2.4') && versions.includes('v3.20.2'));
+  assert.equal(new Set(versions).size, versions.length);
+  assert.deepEqual(urls.map(url => url.origin + url.pathname), [
+    'https://get.helm.sh/helm4-latest-version', 'https://get.helm.sh/helm3-latest-version'
+  ]);
+  assert.ok(urls.every(url => /^\d+$/.test(url.searchParams.get('ts'))));
+});
+
+test('Helm marker failures and invalid versions preserve the latest known releases and history', async t => {
+  let helm4 = new Response('v4.3.2');
+  let helm3 = new Response('unavailable', { status: 403 });
+  t.mock.method(globalThis, 'fetch', async url => url.includes('helm4-latest-version') ? helm4 : helm3);
+  let catalog = await request('/api/install/k3s/helm/catalog');
+  assert.equal(catalog.status, 200);
+  const history = (await catalog.json()).versions;
+  assert.deepEqual(history.slice(0, 2), ['v4.3.3', 'v3.22.2']);
+  assert.ok(history.includes('v4.3.2'));
+  helm4 = new Response('v4.4.0-rc.1');
+  helm3 = new Response('v4.4.1');
+  catalog = await request('/api/install/k3s/helm/catalog');
+  assert.deepEqual((await catalog.json()).versions, history);
+  helm4 = new Response('unavailable', { status: 503 });
+  helm3 = new Response('v3.23.0');
+  catalog = await request('/api/install/k3s/helm/catalog');
+  assert.deepEqual((await catalog.json()).versions.slice(0, 2), ['v4.3.3', 'v3.23.0']);
+});
+
+test('Helm assets are pinned to the selected Linux architecture', async t => {
   const urls = [];
   t.mock.method(globalThis, 'fetch', async url => {
     urls.push(url);
-    if (url.includes('api.github.com')) return Response.json([
-      { tag_name: 'v4.1.0', draft: false, prerelease: false },
-      { tag_name: 'v3.19.0', draft: false, prerelease: false },
-      { tag_name: 'v4.2.0-rc.1', draft: false, prerelease: true },
-      { tag_name: 'v4.2.0', draft: true, prerelease: false },
-      { tag_name: 'v2.17.0', draft: false, prerelease: false }
-    ]);
     return new Response('helm', { headers: { 'Content-Length': '4' } });
   });
-  const catalog = await request('/api/install/k3s/helm/catalog');
-  assert.deepEqual(await catalog.json(), { versions: ['v4.1.0', 'v3.19.0'] });
   const path = '/api/install/k3s/helm/asset?arch=arm64&release=v4.1.0&kind=';
   for (const kind of ['archive', 'checksums']) {
     const response = await request(path + kind);
@@ -714,10 +742,9 @@ test('Helm catalog excludes prereleases and assets are pinned to the selected Li
     assert.equal(response.headers.get('content-length'), '4');
     assert.equal(await response.text(), 'helm');
   }
-  assert.deepEqual(urls, ['https://api.github.com/repos/helm/helm/releases?per_page=100',
-    'https://get.helm.sh/helm-v4.1.0-linux-arm64.tar.gz', 'https://get.helm.sh/helm-v4.1.0-linux-arm64.tar.gz.sha256sum']);
+  assert.deepEqual(urls, ['https://get.helm.sh/helm-v4.1.0-linux-arm64.tar.gz', 'https://get.helm.sh/helm-v4.1.0-linux-arm64.tar.gz.sha256sum']);
   assert.equal((await request(path.replace('arm64', 'invalid') + 'archive')).status, 400);
   assert.equal((await request(path.replace('v4.1.0', 'v4.1.0-rc.1') + 'archive')).status, 400);
   assert.equal((await request(path + 'invalid')).status, 400);
-  assert.equal(urls.length, 3);
+  assert.equal(urls.length, 2);
 });

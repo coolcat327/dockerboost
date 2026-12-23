@@ -1,17 +1,31 @@
 import { HttpError } from '../../../common/errors';
 import { jsonResponse } from '../../../common/http';
 import { upstream } from '../upstream';
+import { helmHistory } from './helm-versions';
 
 const releasePattern = /^v1\.\d{1,3}\.\d{1,3}\+k3s\d{1,3}$/;
 const helmPattern = /^v[34]\.\d{1,3}\.\d{1,3}$/;
 
 export async function helmCatalog(request: Request) {
-  const response = await upstream('https://api.github.com/repos/helm/helm/releases?per_page=100', 'GitHub Helm', request.signal);
-  const releases = await response.json<{ tag_name: string; draft: boolean; prerelease: boolean }[]>();
-  if (!Array.isArray(releases)) throw new HttpError('Helm versions unavailable', 502);
-  const versions = [...new Set(releases.filter(release => !release.draft && !release.prerelease &&
-    helmPattern.test(release.tag_name)).map(release => release.tag_name))];
-  if (!versions.length) throw new HttpError('Helm versions unavailable', 502);
+  const majors = [4, 3];
+  // Helm's installer also uses a cache-busting query for its latest-version files.
+  // Share the same URL within each five-minute cache window.
+  const stamp = Math.floor(Date.now() / 300000) * 300;
+  const latest = await Promise.allSettled(majors.map(async major => {
+    const response = await upstream(`https://get.helm.sh/helm${major}-latest-version?ts=${stamp}`, `Helm ${major}`, request.signal);
+    const release = (await response.text()).trim();
+    if (!helmPattern.test(release) || !release.startsWith(`v${major}.`)) throw new HttpError(`Helm ${major} latest unavailable`, 502);
+    return release;
+  }));
+  request.signal.throwIfAborted();
+  const groups = majors.map((major, index) => {
+    const known = helmHistory.filter(release => release.startsWith(`v${major}.`));
+    const current = latest[index];
+    if (current.status === 'fulfilled') known.push(current.value);
+    return [...new Set(known)].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  });
+  // Keep the latest known version of each major visible before the history.
+  const versions = [...groups.map(group => group[0]), ...groups.flatMap(group => group.slice(1))];
   return jsonResponse({ versions }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 }
 

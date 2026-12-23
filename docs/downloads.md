@@ -80,7 +80,7 @@ Docker 与 K3s 的联网终端下载脚本分别位于 `src/client/features/inst
 
 每次用户发起下载时，通过浏览器加密随机数生成 32 字节共享令牌，自动重试沿用原值。令牌仅写入权限为 0600 的 `cluster.conf`，不进入请求、日志、预览或示例模板。包内 `SHA256SUMS` 检查传输完整性，排除两份可编辑配置。配置文件按数据解析，不执行 Shell 表达式。
 
-Helm 默认为不安装。选择 Helm 3/4 正式版本后，下载任务按 K3s 所选架构额外获取 Helm 官方 Linux tar.gz 和 `.sha256sum`，使用现有下载队列、进度和增量 SHA-256 校验。`release/HELM_VERSION` 记录携带的 Helm 版本，归档及校验文件位于 `release/`。K3s 官方 `sha256sum-架构.txt` 校验 K3s 二进制和镜像等发行资源，Helm 官方 `.sha256sum` 校验 Helm 归档，根目录 `SHA256SUMS` 则校验整份离线包的固定文件。`cluster.conf` 中 `HELM_VERSION` 决定是否在本机安装 CLI，值为 `none` 或包内版本。离线重打包保留携带的资源并验证官方校验值。选择 `none` 可跳过安装，旧配置缺少该字段时也跳过。
+Helm 默认为不安装。版本目录由维护的正式历史版本（`src/api/routes/install/k3s/helm-versions.ts`）和 Helm 官方 CDN 的 3/4 最新版标记组成。两个标记独立请求和校验，即使上游暂时不可用，仍可选择已验证的历史版本。维护历史清单时应确认 AMD64 和 ARM64 的官方归档及校验文件存在。选择 Helm 3/4 正式版本后，下载任务按 K3s 所选架构额外获取 `get.helm.sh` 的官方 Linux tar.gz 和 `.sha256sum`，使用现有下载队列、进度和增量 SHA-256 校验。`release/HELM_VERSION` 记录携带的 Helm 版本，归档及校验文件位于 `release/`。K3s 官方 `sha256sum-架构.txt` 校验 K3s 二进制和镜像等发行资源，Helm 官方 `.sha256sum` 校验 Helm 归档，根目录 `SHA256SUMS` 则校验整份离线包的固定文件。`cluster.conf` 中 `HELM_VERSION` 决定是否在本机安装 CLI，值为 `none` 或包内版本。离线重打包保留携带的资源并验证官方校验值。选择 `none` 可跳过安装，旧配置缺少该字段时也跳过。
 
 根目录的 `dist-info.txt` 记录打包来源、本地打包时间和时区、版本、架构、配置中的 Helm 版本及展开后的节点数量，纳入 `SHA256SUMS`。离线重打包按所选配置重新生成该文件，不修改源包。
 
