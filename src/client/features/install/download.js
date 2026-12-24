@@ -3,7 +3,7 @@ import { writeOpfsFile } from '../../common/opfs-file-writer.js';
 import { createDownloadTask } from '../../common/browser-download-task.js';
 import { downloadResumableToOpfs } from '../../common/resumable-transfer.js';
 import { Sha256 } from '../../common/sha256.js';
-import { writeArchive } from '../download/archive-format.js';
+import { writeArchive } from '../../common/tar-writer.js';
 
 export async function downloadBundle({ filename, signal, progress, text, plan, retryDelays, idleTimeoutMs }) {
   progress.start(filename);

@@ -1,5 +1,6 @@
 import { buildVersion } from '../../common/download-cache-policy.js';
 import { createDownloadTask } from '../../common/browser-download-task.js';
+import { retryDownload } from '../../common/download-retry.js';
 import { resolveImageExportWorker, runExport } from './image-export-client.js';
 import { archiveFilename } from '../../common/image-reference.js';
 
@@ -19,4 +20,11 @@ export async function exportArchive({ image, platform, source, signal, onProgres
     worker?.terminate();
     await task?.finish().catch(() => {});
   }
+}
+
+export function exportArchiveWithRetry({ image, platform, source, label, progress, signal }) {
+  return retryDownload(attempt => {
+    progress.start(label, { preserveStartedAt: attempt > 0 });
+    return exportArchive({ image, platform, source, signal, onProgress: event => progress.update(event) });
+  }, { signal, onRetry: (error, retry) => progress.retry(error, retry) });
 }

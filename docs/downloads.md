@@ -30,7 +30,7 @@
 
 浏览器归档保留所选平台清单的原始字节和摘要；请求引用或索引描述符中的清单摘要使用 SHA-256、SHA-384 或 SHA-512 校验，其他算法报错。`name:tag@digest` 导入为 `name:tag`；仅使用 `name@digest` 时不构造标签，浏览器归档记录实际平台清单的摘要（多平台索引的摘要可能不同），终端生成的 Docker 归档导入后需按 Docker 显示的镜像 ID 自行打标签。
 
-安装包增量 SHA-256 使用 @noble/hashes，经 src/client/common/sha256.js 适配。TAR 头、PAX 与填充由 modern-tar 编码，archive-format.js 负责业务条目、流式读写和取消；公共 OPFS writer 负责 close/abort。生产与消费均停止后才允许清理暂存。
+安装包增量 SHA-256 使用 @noble/hashes，经 src/client/common/sha256.js 适配。TAR 头、PAX 与填充由 modern-tar 编码，公共 `src/client/common/tar-writer.js` 负责流式 TAR 写入与取消，`features/download/archive-format.js` 负责 OCI/Docker 镜像归档元数据；公共 OPFS writer 负责 close/abort。生产与消费均停止后才允许清理暂存。
 
 ## 接入下载功能
 

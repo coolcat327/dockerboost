@@ -1,14 +1,13 @@
 import { messages } from './messages.js';
 import { batchCommands } from './terminal-commands.js';
 import { initBatch } from './batch.js';
-import { exportArchive } from './export-archive.js';
+import { exportArchiveWithRetry } from './export-archive.js';
 import { clearDownloadCaches } from '../../common/browser-download-task.js';
 import { formatImageMetadata } from '../../common/transfer-progress.js';
 import { createDownloadProgress } from '../../common/download-progress.js';
 import { archiveFilename } from '../../common/image-reference.js';
 import { createImageSelection } from '../../common/image-selection.js';
 import { shareSelection } from '../../common/share-link.js';
-import { retryDownload } from '../../common/download-retry.js';
 
 export const feature = {
   id: 'download',
@@ -100,10 +99,7 @@ export const feature = {
       const { platform, resolvedSource } = exportSelection;
       const image = selection.resolve();
       const filename = archiveFilename(image.original, platform);
-      const result = await retryDownload(attempt => {
-        progress.start(filename, { preserveStartedAt: attempt > 0 });
-        return exportArchive({ image, platform, source: resolvedSource, signal: exportTask.controller.signal, onProgress: event => progress.update(event) });
-      }, { signal: exportTask.controller.signal, onRetry: (error, retry) => progress.retry(error, retry) });
+      const result = await exportArchiveWithRetry({ image, platform, source: resolvedSource, label: filename, progress, signal: exportTask.controller.signal });
       progress.complete({ filename: result.filename, size: result.archive.size });
     } catch (error) {
       const current = selection.current();

@@ -47,7 +47,7 @@
 - 前后端都使用的纯逻辑放在 `src/common/`，由 `src/client/` 和 `src/api/` 共同依赖。`src/common/` 不依赖前端或 API 模块。仅在一侧复用的能力留在 `src/client/common/` 或 `src/api/common/`。
 - `edge-functions/` 只保留平台要求的文件路由重导出，不承载业务逻辑。
 
-`pnpm run check:architecture` 自动检查 API 依赖边界；它不检查前端依赖，也不替代 TypeScript 和接口测试。
+`pnpm run check:architecture` 自动检查 API 与前端依赖边界（包括禁止功能模块跨目录互引、`common` 反向依赖业务或页面入口）；它不替代 TypeScript 和接口测试。
 
 ## 主站与流程演示
 

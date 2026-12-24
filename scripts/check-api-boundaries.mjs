@@ -55,8 +55,37 @@ export async function checkApiBoundaries(directory) {
   for (const name of modules) if (!known.has(resolve(root, 'routes', name, 'index.ts'))) errors.push(`routes/${name}: 缺少公开路由入口 index.ts`);
   return errors;
 }
+
+export async function checkClientBoundaries(directory) {
+  const root = resolve(directory), files = await sourceFiles(root), known = new Set(files);
+  const local = path => relative(root, path).split('\\').join('/');
+  const errors = [];
+  for (const file of files) {
+    const path = local(file), owner = path.match(/^features\/([^/]+)\//)?.[1];
+    const source = ts.createSourceFile(file, await readFile(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    for (const item of references(source)) {
+      if (!item.text.startsWith('.')) continue;
+      const target = resolve(dirname(file), item.text);
+      const candidates = extname(target) ? [target] : [`${target}.js`, resolve(target, 'index.js')];
+      const resolved = candidates.find(candidate => known.has(candidate));
+      if (!resolved) continue;
+      const destination = local(resolved), targetOwner = destination.match(/^features\/([^/]+)\//)?.[1];
+      const line = source.getLineAndCharacterOfPosition(item.getStart()).line + 1;
+      const fail = message => errors.push(`${path}:${line}: ${message} (${destination})`);
+      if (path.startsWith('common/') && targetOwner) fail('client/common 不能依赖功能模块');
+      if (owner && targetOwner && owner !== targetOwner) fail('功能模块不能直接引用其他功能模块，实际共享能力放 client/common');
+      if (path === 'features/index.js' && destination.startsWith('features/') && !/^features\/[^/]+\/index\.js$/.test(destination)) fail('features/index.js 只能引用各功能入口 index.js');
+      if ((owner || path.startsWith('common/')) && ['app.js', 'bootstrap.js'].includes(destination)) fail('功能模块和 client/common 不能反向依赖页面入口');
+    }
+  }
+  return errors;
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const errors = await checkApiBoundaries(fileURLToPath(new URL('../src/api/', import.meta.url)));
+  const errors = [
+    ...await checkApiBoundaries(fileURLToPath(new URL('../src/api/', import.meta.url))),
+    ...await checkClientBoundaries(fileURLToPath(new URL('../src/client/', import.meta.url)))
+  ];
   if (errors.length) { for (const error of errors) console.error(error); process.exitCode = 1; }
-  else console.log('API dependency boundaries passed.');
+  else console.log('API and client dependency boundaries passed.');
 }

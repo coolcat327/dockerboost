@@ -11,7 +11,7 @@ const { outputFiles } = await build({
       const fixtures = {
         'terminal-commands': 'export const batchCommands = entries => { globalThis.downloadTestCommands = entries; return "download command"; };',
         batch: 'export const initBatch = () => ({ setLanguage() {} });',
-        'export-archive': 'export const exportArchive = () => {};',
+        'export-archive': 'export const exportArchive = () => {}; export const exportArchiveWithRetry = (...args) => globalThis.downloadTestRetry?.(...args);',
         'browser-download-task': 'export const clearDownloadCaches = async () => {};',
         'transfer-progress': 'export const formatImageMetadata = () => "";',
         'download-progress': 'export const createDownloadProgress = () => globalThis.downloadTestProgress || ({ clear(){}, info(){}, start(){}, fail(){}, setLanguage(){} });',

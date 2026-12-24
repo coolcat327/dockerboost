@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { checkApiBoundaries } from '../scripts/check-api-boundaries.mjs';
+import { checkApiBoundaries, checkClientBoundaries } from '../scripts/check-api-boundaries.mjs';
 
 async function fixture(t, contents) {
   const root = await mkdtemp(join(tmpdir(), 'dockerboost-api-boundaries-'));
@@ -68,4 +68,30 @@ test('architecture rejects platform coupling and bypassing the shared applicatio
   assert.ok(errors.some(error => error.includes('共用应用不能依赖平台入口')));
   assert.ok(errors.some(error => error.includes('平台入口不能依赖其他平台')));
   assert.ok(errors.some(error => error.includes('平台入口必须通过 app.ts')));
+});
+
+test('client boundaries allow feature-local/common imports and reject cross-feature or reverse imports', async t => {
+  const valid = await fixture(t, {
+    'app.js': "import './features/index.js';",
+    'features/index.js': "import './a/index.js';",
+    'features/a/index.js': "import './helper.js'; import '../../common/shared.js';",
+    'features/a/helper.js': '',
+    'common/shared.js': ''
+  });
+  assert.deepEqual(await checkClientBoundaries(valid), []);
+
+  const invalid = await fixture(t, {
+    'app.js': '',
+    'features/index.js': "import './a/internal.js';",
+    'features/a/index.js': "import '../b/index.js'; import '../../app.js';",
+    'features/a/internal.js': '',
+    'features/b/index.js': '',
+    'common/shared.js': "import '../features/a/index.js'; import '../app.js';"
+  });
+  const errors = await checkClientBoundaries(invalid);
+  assert.equal(errors.length, 5);
+  assert.ok(errors.some(error => error.includes('client/common 不能依赖功能模块')));
+  assert.ok(errors.some(error => error.includes('功能模块不能直接引用其他功能模块')));
+  assert.ok(errors.some(error => error.includes('features/index.js 只能引用各功能入口')));
+  assert.ok(errors.some(error => error.includes('不能反向依赖页面入口')));
 });
