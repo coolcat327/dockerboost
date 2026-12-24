@@ -55,7 +55,7 @@ export function Offline({variant, language, beat, frame}: Shot) {
   return <div className={`stage-row install-shot ${boost ? '' : 'manual-install'}`}>
     <FileCard label={boost ? 'docker-offline-*.tar' : t('两份发行文件', 'Two binaries')}
       detail={t('联网准备', 'Prepared online')} icon={boost ? 'box' : 'file'} ready/>
-    <FlowRail frame={frame} at={2} label={t('拷贝到内网', 'Carry over')} icon="box"/>
+    <FlowRail frame={frame} at={6} label={t('拷贝到内网', 'Carry over')} icon="box"/>
     <Panel title={t('内网 Linux', 'Offline Linux')} icon="lock" width={boost ? 334 : 416}>
       {boost ? <>
         <TerminalLine>tar -xf docker-offline-*.tar</TerminalLine>
@@ -124,7 +124,7 @@ export function Browser({variant, language, beat, frame}: Shot) {
   const file = boost ? 'nginx_latest_linux_amd64.tar' : 'nginx.tar';
   return <div className="stage-row import-shot">
     <NodeCard icon="box" title={t('镜像归档', 'Image archive')}><Tag>linux/amd64</Tag></NodeCard>
-    <FlowRail frame={frame} at={0} label={t('转移 TAR', 'Transfer TAR')} icon="box"/>
+    <FlowRail frame={frame} at={6} label={t('转移 TAR', 'Transfer TAR')} icon="box"/>
     <Panel title={t('目标机器 / Docker', 'Target machine / Docker')} icon="terminal" width={392}>
       <TerminalLine>docker load -i {file}</TerminalLine>
       <Reveal frame={frame} at={21}><TerminalLine muted>Loaded image: nginx:latest</TerminalLine></Reveal>

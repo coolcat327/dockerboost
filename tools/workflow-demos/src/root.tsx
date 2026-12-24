@@ -1,8 +1,8 @@
 import {AbsoluteFill, Composition, Folder, useCurrentFrame} from 'remotion';
-import {Icon, type IconName} from './graphics';
+import {Icon} from './graphics';
 import {Architecture, ARCHITECTURE_DURATION, ARCHITECTURE_HEIGHT, ARCHITECTURE_WIDTH} from './architecture';
 import {Batch, Share} from './handoff';
-import {BEATS, CROSSFADE, DURATION, FPS, HEIGHT, LOOP_FADE, WIDTH, ease, linear, type BeatFrame} from './motion';
+import {BEATS, CROSSFADE, DURATION, FPS, HEIGHT, LOOP_FADE, WIDTH, ease, linear, move, type BeatFrame} from './motion';
 import {Browser, Offline} from './offline';
 import {localize, stories, type Clip, type Language, type Scene, type Variant} from './story';
 import './stage.css';
@@ -13,39 +13,6 @@ const languages: Language[] = ['zh', 'en'];
 const variants: Variant[] = ['traditional', 'boost'];
 const opening: BeatFrame = {beat: 0, frame: 0};
 const loopStart = DURATION - 1 - LOOP_FADE;
-
-type Handoff = {icon: IconName; from: [number, number]; to: [number, number]};
-
-const handoffs = {
-  offline: [
-    {icon: 'box', from: [53, 73], to: [77, 42]},
-    {icon: 'box', from: [77, 42], to: [17, 42]},
-  ],
-  browser: [
-    {icon: 'layers', from: [55, 68], to: [25, 43]},
-    {icon: 'box', from: [77, 42], to: [17, 43]},
-  ],
-  batch: [
-    {icon: 'terminal', from: [75, 70], to: [34, 38]},
-    {icon: 'box', from: [44, 60], to: [62, 44]},
-  ],
-} satisfies Record<keyof typeof scenes, [Handoff, Handoff]>;
-
-function HandoffToken({icon, from, to, mix}: Handoff & {mix: number}) {
-  const lift = 4 * mix * (1 - mix);
-  return <>
-    <svg className="flight-path" viewBox="0 0 100 100" preserveAspectRatio="none" style={{opacity: lift}}>
-      <path d={`M ${from.join(' ')} Q ${(from[0] + to[0]) / 2} ${(from[1] + to[1]) / 2 - 23} ${to.join(' ')}`}
-        pathLength="1" strokeDasharray={`${mix} 1`} vectorEffect="non-scaling-stroke"/>
-    </svg>
-    <div className="transition-token" style={{
-      left: `${from[0] + (to[0] - from[0]) * mix}%`,
-      top: `calc(${from[1] + (to[1] - from[1]) * mix}% - ${28 * lift}px)`,
-      opacity: Math.min(1, 6 * mix, 6 * (1 - mix)),
-      transform: `translate(-50%, -50%) scale(${.76 + .24 * lift})`,
-    }}><Icon name={icon} size={30}/></div>
-  </>;
-}
 
 function SceneArt(props: Clip) {
   const frame = useCurrentFrame();
@@ -61,20 +28,28 @@ function SceneArt(props: Clip) {
     : beat > 0 && frameInBeat < CROSSFADE
       ? {beat: beat === 2 ? 1 : 0, frame: BEATS[beat] - BEATS[beat - 1] - 1}
       : undefined;
-  const mix = looping ? restart : previous ? ease(frameInBeat, CROSSFADE - 1) : 1;
-  const outgoing = previous && mix < .5;
-  const visible = outgoing ? previous : current;
-  const captionBeat = visible.beat;
+  const mix = looping ? restart : previous ? ease(frameInBeat + 1, CROSSFADE) : 1;
+  const transitioning = Boolean(previous && mix < 1);
+  const enter = looping ? restart : previous ? move(frameInBeat + 1, 3, CROSSFADE) : 1;
+  const outOpacity = 1 - linear(mix, 0, looping ? .48 : .52);
+  const inOpacity = looping ? linear(restart, .4, 1) : linear(enter, 0, .82);
+  const captionOut = 1 - linear(mix, 0, .4);
+  const captionIn = linear(mix, .42, .92);
+  const stageStep = looping
+    ? 2 * (1 - restart)
+    : beat === 0
+      ? 0
+      : (beat - 1) + mix;
   const progress = BEATS.map((start, i) => {
     const end = BEATS[i + 1] ?? loopStart;
     return linear(frame, start, end - 1) * (1 - restart);
   });
-  const [title, detail] = story[variant][captionBeat];
+  const currentCaption = story[variant][current.beat];
+  const previousCaption = previous ? story[variant][previous.beat] : undefined;
+  const ringProgress = transitioning && previous
+    ? progress[previous.beat] * captionOut + progress[current.beat] * captionIn
+    : progress[current.beat];
   const Shot = scene === 'share' ? null : scenes[scene];
-  const handoff = scene !== 'share' && !looping && beat > 0 ? handoffs[scene][beat - 1] : undefined;
-  const dissolving = previous && mix > 0 && mix < 1;
-  const focus = Math.abs(mix * 2 - 1);
-  const shotOpacity = linear(focus, .14, .85);
 
   return <AbsoluteFill className={`clip ${variant}`} lang={language === 'zh' ? 'zh-CN' : 'en'}>
     <header className="masthead">
@@ -84,31 +59,53 @@ function SceneArt(props: Clip) {
       <div className="case"><b>{story.number}</b><span>{localize(language, story.name)}</span></div>
     </header>
     <div className={`stage ${scene}`}>
-      <div className="stage-orbit orbit-left"/><div className="stage-orbit orbit-right"/>
+      <div className="stage-orbit orbit-left" style={{transform: `translate3d(${-26 * stageStep}px, ${-8 * stageStep}px, 0)`}}/>
+      <div className="stage-orbit orbit-right" style={{transform: `translate3d(${-38 * stageStep}px, ${10 * stageStep}px, 0)`}}/>
       {Shot ? <>
-        <div className="shot" style={dissolving ? {
-          opacity: shotOpacity,
-          translate: handoff && shotOpacity < 1 ? `0 ${(outgoing ? -8 : 8) * (1 - shotOpacity)}px` : undefined,
+        {transitioning && previous && outOpacity > 0 && <div className="shot" style={{
+          opacity: outOpacity,
+          transform: looping
+            ? `scale(${1 - .025 * mix})`
+            : `translate3d(${-110 * mix}px, 0, 0) scale(${1 - .03 * mix})`,
+        }}>
+          <Shot {...props} {...previous}/>
+        </div>}
+        <div className="shot" style={transitioning ? {
+          opacity: inOpacity,
+          transform: looping
+            ? `scale(${.98 + .02 * enter})`
+            : `translate3d(${110 * (1 - enter)}px, 0, 0) scale(${.975 + .025 * enter})`,
         } : undefined}>
-          <Shot {...props} {...visible}/>
+          <Shot {...props} {...current}/>
         </div>
-        {dissolving && handoff && <HandoffToken {...handoff} mix={mix}
-          icon={scene === 'offline' && variant === 'traditional' ? 'file' : handoff.icon}/>}
       </> : <div className="shot">
-        <Share {...props} current={current} previous={previous} mix={mix}/>
+        <Share {...props} current={current} previous={previous} mix={mix} looping={looping}/>
       </div>}
     </div>
     <footer className="caption">
-      <div className="caption-title" style={{opacity: focus}}>
+      <div className="caption-title">
         <div className="beat-index">
           <svg viewBox="0 0 44 44">
-            <circle cx="22" cy="22" r="20" pathLength="1" strokeDasharray={`${progress[captionBeat]} 1`}/>
+            <circle cx="22" cy="22" r="20" pathLength="1" strokeDasharray={`${ringProgress} 1`}/>
           </svg>
-          0{captionBeat + 1}
+          {transitioning && previous && captionOut > 0 && <span className="beat-num" style={{opacity: captionOut}}>0{previous.beat + 1}</span>}
+          <span className="beat-num" style={transitioning ? {opacity: captionIn} : undefined}>0{current.beat + 1}</span>
         </div>
-        <div>
-          <h1>{localize(language, title)}</h1>
-          <p>{localize(language, detail)}</p>
+        <div className="caption-copy">
+          {transitioning && previousCaption && captionOut > 0 && <div style={{
+            opacity: captionOut,
+            transform: looping ? undefined : `translate3d(${-14 * mix}px, 0, 0)`,
+          }}>
+            <h1>{localize(language, previousCaption[0])}</h1>
+            <p>{localize(language, previousCaption[1])}</p>
+          </div>}
+          <div style={transitioning ? {
+            opacity: captionIn,
+            transform: looping ? undefined : `translate3d(${14 * (1 - captionIn)}px, 0, 0)`,
+          } : undefined}>
+            <h1>{localize(language, currentCaption[0])}</h1>
+            <p>{localize(language, currentCaption[1])}</p>
+          </div>
         </div>
       </div>
       <div className="timeline">{progress.map((value, i) =>

@@ -71,7 +71,7 @@ Comparison clips have three stages at 20 fps on a 768 × 432 canvas, run for 8.5
 | `src/motion.ts` | Canvas dimensions, frame rate, stage timing, and easing |
 | `render.mjs`, `remotion.config.ts` | Select compositions, run the renderer, compress, and export GIFs |
 
-The ring beside the caption tracks the current stage. All three timeline segments fill before the loop fades out. Offline install, image transfer, and batch export dissolve between stages while a file, image layer, or terminal icon arcs into the next shot. Queue sharing moves a link or archive along a single track as the sender and teammate panels update.
+The ring beside the caption tracks the current stage. All three timeline segments fill before the loop fades out. Offline install, image transfer, and batch export transition between stages with overlapping horizontal slide-and-crossfade motion synced with the background orbits and captions. Queue sharing keeps both panels anchored, moves a link or archive along a single track, and crossfades the panel contents.
 
 The transitions and scene composition draw on [Remotion Transitions](https://www.remotion.dev/docs/transitions/), [Remotion Components](https://www.remotion.dev/docs/components), and the [Code Hike template](https://www.remotion.dev/templates/code-hike).
 

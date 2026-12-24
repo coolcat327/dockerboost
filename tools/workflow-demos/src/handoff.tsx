@@ -13,15 +13,27 @@ type Steps = {
   current: BeatFrame;
   previous?: BeatFrame;
   mix: number;
+  looping?: boolean;
 };
 
-function HandoffSteps({current, previous, mix, children}: Steps & {children: (step: BeatFrame) => ReactNode}) {
-  const outgoing = previous && mix < .5;
-  return <div className="handoff-steps" style={{
-    opacity: Math.abs(2 * mix - 1),
-    translate: `0 ${outgoing ? -10 * mix : 10 * (1 - mix)}px`,
-  }}>
-    {children(outgoing ? previous : current)}
+function HandoffSteps({current, previous, mix, looping, animate = true, children}: Steps & {
+  animate?: boolean;
+  children: (step: BeatFrame) => ReactNode;
+}) {
+  const transitioning = Boolean(animate && previous && mix < 1);
+  if (!transitioning || !previous) return <div className="handoff-steps">{children(current)}</div>;
+  const outOpacity = 1 - linear(mix, 0, .42);
+  const inOpacity = linear(mix, .44, .95);
+  const shift = looping ? 0 : 7;
+  return <div className="handoff-steps stacked">
+    {outOpacity > 0 && <div style={{
+      opacity: outOpacity,
+      transform: shift ? `translate3d(0, ${-shift * (1 - outOpacity)}px, 0)` : undefined,
+    }}>{children(previous)}</div>}
+    {inOpacity > 0 && <div style={{
+      opacity: inOpacity,
+      transform: shift ? `translate3d(0, ${shift * (1 - inOpacity)}px, 0)` : undefined,
+    }}>{children(current)}</div>}
   </div>;
 }
 
@@ -29,14 +41,21 @@ export function Share({variant, language, ...steps}: Pick<Shot, 'variant' | 'lan
   const boost = variant === 'boost';
   const t = (zh: string, en: string) => localize(language, [zh, en]);
   const token = boost ? 'link' : 'box';
-  const {current, previous, mix} = steps;
-  const rail = previous && mix < .5 ? previous : current;
-  const travel = rail.beat === 0 ? 0 : rail.beat === 1 ? ease(rail.frame - 3, 36) : 1;
-  const resetOpacity = previous?.beat === 2 && current.beat === 0 ? Math.abs(2 * mix - 1) : 1;
+  const {current, mix, looping} = steps;
+  const travel = looping
+    ? 1 - mix
+    : current.beat === 0
+      ? 0
+      : current.beat === 1
+        ? ease(current.frame - 3, 36)
+        : 1;
+
+  const senderChanges = !steps.previous || steps.previous.beat === 0 || current.beat === 0;
+  const teammateChanges = !steps.previous || steps.previous.beat === 2 || current.beat === 2;
 
   return <div className="stage-row share-shot">
     <Panel title={t('发送方', 'Sender')} icon="stack" width={255}>
-      <HandoffSteps {...steps}>{({beat, frame}) => <>
+      <HandoffSteps {...steps} animate={senderChanges}>{({beat, frame}) => <>
         {sharedImages.map(({image, platform, file}, i) => <div className="handoff-item" key={image}>
           <div className="handoff-ref">
             <code>{!boost && beat > 0 ? file : image}</code>
@@ -54,7 +73,7 @@ export function Share({variant, language, ...steps}: Pick<Shot, 'variant' | 'lan
     </Panel>
     <div className="handoff-path">
       <strong>{boost ? t('1 条链接', '1 link') : t('2 份 TAR', '2 TAR files')}</strong>
-      <div className="handoff-track" style={{opacity: resetOpacity}}>
+      <div className="handoff-track">
         <i style={{width: `${travel * 100}%`}}/>
         <span style={{left: `${8 + 84 * travel}%`}}><Icon name={token} size={22}/></span>
       </div>
@@ -63,7 +82,7 @@ export function Share({variant, language, ...steps}: Pick<Shot, 'variant' | 'lan
         : t('已送达', 'Delivered')}</small>}</HandoffSteps>
     </div>
     <Panel title={t('队友', 'Teammate')} icon="download" width={255}>
-      <HandoffSteps {...steps}>{({beat, frame}) => {
+      <HandoffSteps {...steps} animate={teammateChanges}>{({beat, frame}) => {
         if (beat < 2) {
           const received = beat === 1 ? ease(frame - 30, 13) : 0;
           const arrived = received >= .5;
@@ -126,7 +145,7 @@ export function Batch({variant, language, beat, frame}: Shot) {
   if (beat === 1) return <Panel title={boost ? t('终端 / 批量下载', 'Terminal / Batch download') : t('终端 / Docker 主机', 'Terminal / Docker host')} icon="terminal" width={578}>
     <div className="shell-meta"><Tag accent={boost}>{boost ? 'sh · curl · jq · tar' : 'Docker Engine'}</Tag><Tag>linux/amd64</Tag></div>
     {boost ? batchImages.map((image, i) => {
-      const p = linear(frame, i * 3, 36 + i * 3);
+      const p = linear(frame, 5 + i * 3, 40 + i * 3);
       return <div className="batch-progress" key={image}><code>{image}</code><Meter progress={p}/>
         <code>{Math.round(p * 100)}%</code></div>;
     }) : <>
@@ -143,7 +162,7 @@ export function Batch({variant, language, beat, frame}: Shot) {
     <div className="tray-files">
       {batchImages.map((image, i) => {
         const [name, version] = image.split(':');
-        return <Reveal key={image} frame={frame} at={boost ? i * 3 : i * 6}>
+        return <Reveal key={image} frame={frame} at={4 + (boost ? i * 3 : i * 6)}>
           <FileCard icon="box" label={boost ? `${name}_${version}_*.tar` : `${name}.tar`}
             detail={boost ? image : t('手动导出', 'Manual export')} ready/>
         </Reveal>;

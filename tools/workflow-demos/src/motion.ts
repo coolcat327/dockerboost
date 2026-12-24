@@ -5,7 +5,7 @@ export const WIDTH = 768;
 export const HEIGHT = 432;
 export const BEATS = [0, 54, 108] as const;
 export const DURATION = 170;
-export const CROSSFADE = 12;
+export const CROSSFADE = 14;
 export const LOOP_FADE = 14;
 
 export type BeatFrame = {beat: 0 | 1 | 2; frame: number};
