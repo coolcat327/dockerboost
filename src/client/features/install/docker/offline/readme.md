@@ -11,7 +11,7 @@ Docker 静态包包含 docker、dockerd、containerd、runc 等程序；Compose 
 ## 环境要求
 
 目标机器需要 root 权限、systemd、POSIX sh、tar、grep、sed、coreutils，以及 Docker 所需的 Linux 内核、cgroups、iptables 和网络模块。静态包不会安装系统依赖，请提前准备好这些依赖。
-本包面向全新安装。已有 Docker 时，自动安装脚本会退出；手动安装前也应检查已有服务和二进制，避免混用不同版本。
+本包支持全新安装，也支持在已有 Docker 的机器上先卸载冲突安装再重新安装；卸载时保留镜像、容器和卷数据，但需要提前停止运行中的容器。
 安装过程无需联网；运行容器需要另外准备镜像并用 docker load 导入。静态安装不会自动更新。
 
 ## 文件说明
@@ -21,9 +21,9 @@ Docker 静态包包含 docker、dockerd、containerd、runc 等程序；Compose 
 - docker-compose：所选架构的 Compose 程序。
 - daemon.json：Docker daemon 实际安装配置，允许离线修改。
 - docker.service：systemd 服务定义。
-- install_docker.sh：读取包内配置的安装脚本。
-- uninstall_docker.sh：按安装记录恢复的离线卸载脚本。
-- scripts/common.sh：安装和卸载共用的函数及安装记录管理。
+- install_docker.sh：读取包内配置的安装脚本；检测到已有 Docker 或冲突文件时自动调用卸载脚本清理后再安装。
+- uninstall_docker.sh：通用离线卸载脚本，支持卸载本包安装及 dpkg/apt、rpm/yum/dnf、snap、静态二进制等方式安装的 Docker。
+- scripts/common.sh：安装和卸载共用的锁、路径校验与软件包识别函数。
 - SHA256SUMS：不含可编辑的 daemon.json，其余文件的传输完整性校验值，不是独立的官方发布签名。
 
 目标系统须提前安装 iptables 软件包（提供 iptables 和 ip6tables）；Docker 静态包不包含这些系统工具。Debian/Ubuntu 联网时可运行 sudo apt-get update && sudo apt-get install -y iptables；完全离线时需在相同发行版、版本和架构的联网环境准备软件包及其依赖后安装。
@@ -45,10 +45,12 @@ uname -m
 
 ```bash
 sudo sh install_docker.sh
+# 遇到已有 Docker 冲突时如需跳过确认提示，可加 -y：
+sudo sh install_docker.sh -y
 ```
 
 首次安装直接使用 daemon.json，不再询问参数。可在网页设置或解包后编辑，字段说明见第 5 节。若存在同目录的 daemon.json.bak，重装优先复用备份。若要使用新配置，请先将备份另存到安全位置。请通过可信渠道传输并检查配置。
-脚本先检查环境和配置，再复制程序、备份已有 daemon.json、安装服务并启动 Docker。
+脚本先检查环境和配置，校验通过后再检查是否存在已有 Docker 或冲突文件；若存在冲突（如其他版本、旧安装、apt/yum/snap 或手动静态安装），会提示确认（或传入 -y/--yes 自动确认）后调用 uninstall_docker.sh 清理并备份现有 daemon.json，再执行安装。
 Docker 程序按官方静态安装示例放在 /usr/bin，docker-compose 兼容命令也放在该目录；Compose 插件放在 /usr/local/lib/docker/cli-plugins。
 以下是不用脚本的手动安装步骤。
 
@@ -78,7 +80,7 @@ CLI 插件目录让 docker compose 可用，符号链接让 docker-compose 可�
 
 ## 5. 配置 Docker daemon
 
-daemon.json 中 userland-proxy-path 指向 /usr/bin/docker-proxy，必须与程序的安装路径一致，并在校验前确保该文件已安装且可执行；data-root 是镜像、容器与卷的数据目录；registry-mirrors 是 Docker Hub 加速地址；log-opts 限制容器日志的大小和数量；live-restore 允许 daemon 暂时不可用时保留容器运行。
+daemon.json 中 data-root 是镜像、容器与卷的数据目录；registry-mirrors 是 Docker Hub 加速地址；log-driver 设置容器日志驱动（默认 json-file），使用 json-file 或 local 时通过 log-opts 限制容器日志的大小和数量；live-restore 允许 daemon 暂时不可用时保留容器运行。
 如需改变默认值，先编辑包内 daemon.json。禁用镜像源时将 registry-mirrors 设为 []。数据目录必须可写且磁盘空间充足。
 
 ```bash
@@ -123,13 +125,15 @@ sudo docker compose up -d --pull never
 
 ```bash
 sudo sh uninstall_docker.sh
+# 非交互自动确认：
+sudo sh uninstall_docker.sh -y
 ```
 
-安装记录 install-state/、配置备份 daemon.json.bak 和临时锁目录 .offline-install.lock/ 均放在安装、卸载脚本所在目录。请保留整个解压目录，后续从同一套目录安装或卸载；换一个没有安装记录的目录不会接管现有安装。重复安装同一版本时直接成功，保留安装后修改的配置；已有其他版本的记录时先卸载再安装。不覆盖已有 Docker、Compose、containerd 等程序或服务。
-卸载仍要求配套安装记录；未执行过新版安装、使用旧版脚本或手动安装时直接退出，不删除现有 Docker。允许修改 daemon.json、服务及其他已安装文件，不再要求与初始文件内容一致。卸载先连接本机 Docker 查询运行中的容器；有运行中的容器或活动服务无法查询时立即退出，不停止服务或删除文件。若 daemon 不可连接且服务已停止，则通过 procps 提供的 pgrep 检查 live-restore 残留的容器进程；无法检查或仍有残留进程时停止卸载。
-卸载前将当前 daemon.json 的实际内容（包括符号链接指向的配置）备份到脚本同目录下的 daemon.json.bak，然后移除安装清单中的程序、Compose 插件、服务、启动链接及 Docker 服务覆盖配置。备份保存在脚本同目录，不随程序卸载删除，重复卸载不覆盖它；下次安装自动复用，并在启动服务前用 dockerd 校验原样配置。备份无效时安装报错并保留记录，不静默改写备份。父目录被换成符号链接等不安全路径仍会拒绝操作。
-安装记录只保存版本、进度和卸载文件清单，不保存程序或配置的逐文件快照。安装失败可先运行卸载脚本清理后重新安装。不要手动删除安装记录或备份。两个脚本使用脚本同目录下的 .offline-install.lock/ 互斥；强制终止（例如 SIGKILL）可能留下锁，需确认没有安装/卸载进程后再移除该锁目录。
-镜像、容器、卷、Docker 数据目录及 daemon 产生的运行时数据不会自动删除，因此这是程序和服务的卸载，不是整机快照恢复。卸载检测到运行中的容器时会拒绝继续。
+配置备份 daemon.json.bak 和临时锁目录 .offline-install.lock/ 均放在安装、卸载脚本所在目录，不生成额外的安装状态目录；任意版本的离线包目录均可直接执行安装或卸载。卸载前会列出检测到的软件包和文件并请求确认，传入 `-y` 或 `--yes` 可跳过确认提示。重复执行 install_docker.sh 或遇到已有 Docker 时，会在确认后先调用 uninstall_docker.sh 备份当前配置并卸载清理，再执行安装。
+卸载脚本支持通用卸载：可识别并卸载 dpkg/apt、rpm/yum/dnf、snap 以及标准路径下的手动/静态二进制 Docker、Compose、containerd 与 runc 安装。若发现标准路径文件属于非 Docker 系统软件包，会拒绝删除并提示人工核实；未检测到 Docker 时直接退出，不覆盖已有备份。
+卸载前会先连接本机 Docker 查询运行中的容器，并通过 pgrep 检查残留的 containerd-shim 进程；有运行中的容器、活动服务无法查询或仍有残留容器进程时立即退出，不停止服务或删除文件。
+确认无运行中容器后，脚本先将当前 /etc/docker/daemon.json 的实际内容（包括符号链接指向的配置）备份到脚本同目录下的 daemon.json.bak，再停止并禁用 docker.socket、docker.service、containerd.service，卸载对应软件包及静态文件、Compose 插件、服务文件与覆盖配置。父目录被换成符号链接等不安全路径仍会拒绝操作。
+镜像、容器、卷、Docker 数据目录（如 /var/lib/docker）及运行时数据不会自动删除，下次安装会自动复用 daemon.json.bak。两个脚本使用脚本同目录下的 .offline-install.lock/ 互斥；强制终止（例如 SIGKILL）可能留下锁，需确认没有安装/卸载进程后再移除该锁目录。
 
 ## 排查和维护
 

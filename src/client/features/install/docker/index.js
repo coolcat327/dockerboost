@@ -1,4 +1,4 @@
-import { defaults, configuration, bundleFiles } from './bundle.js';
+import { defaults, configuration, bundleFiles, logDriversWithRotation } from './bundle.js';
 import { downloadBundle } from '../download.js';
 import { shellQuote } from '../../../common/shell-quote.js';
 import { buildVersion, downloadRequestUrl, staticAssetUrl } from '../../../common/download-cache-policy.js';
@@ -11,25 +11,29 @@ import { packageTree } from '../package-tree.js';
 const translations = {
   'zh-CN': {
     settings: '安装配置 · daemon.json', root: '数据目录', mirrors: '镜像加速地址（可选，多个用逗号分隔）',
-    size: '单个日志大小（k/m/g）', count: '日志保留数量', live: '守护进程重启时保持容器运行', yes: '启用', no: '禁用',
+    driver: '日志驱动', size: '单个日志大小（k/m/g）', count: '日志保留数量', live: '守护进程重启时保持容器运行', yes: '启用', no: '禁用',
+    preview: 'daemon.json 预览', previewInvalid: '请先修正配置项以生成有效的 daemon.json',
     badRoot: '请输入绝对目录，如 /data/docker，不含空格或相对路径段。', badMirror: '请输入 HTTP 或 HTTPS 镜像地址，不带账号、路径或参数，多个地址用英文逗号分隔。',
+    badDriver: '请选择支持的 Docker 日志驱动。',
     badSize: '日志大小使用正整数和 k、m 或 g，例如 10m。', badCount: '日志保留数量应为正整数。',
     resources: '相关资源', binariesGuide: 'Docker 静态安装指南', composeGuide: 'Compose 安装指南', online: '在线安装', onlineHelp: '在线安装脚本来自 LinuxMirrors，提供 Docker 安装与换源的交互引导。在联网 Linux 主机上以 root 运行，按提示选择版本和镜像源；需要 Bash 和 curl。', onlineLink: 'LinuxMirrors 安装说明',
-    offline: '离线安装', offlineHelp: '适用于全新安装的 systemd Linux。包含安装说明、Docker 静态包、Compose、daemon.json、服务文件、校验文件及安装/卸载脚本。',
+    offline: '离线安装', offlineHelp: '适用于 systemd Linux。包含安装说明、Docker 静态包、Compose、daemon.json、服务文件、校验文件及安装/卸载脚本。',
     chooseArch: '请选择 CPU 架构', currentArch: '当前：', chooseVersion: '请先选择 CPU 架构', versionUnavailable: '分享的版本已不可用，请重新选择版本', cpu: 'CPU 架构', dockerVersion: 'Docker 版本', download: '下载', stop: '停止下载', share: '分享', downloadCommand: '下载离线安装包',
-    installHelp: '在联网 Linux 机器下载，完成后将 tar 包复制到离线机器。解压：<code>tar -xf docker-offline-*.tar</code>，进入解压出的同名文件夹，再执行 <code>sudo sh install_docker.sh</code>。首次安装读取包内 <code>daemon.json</code>，可在解包后修改。重装优先复用 <code>daemon.json.bak</code>。卸载运行 <code>sudo sh uninstall_docker.sh</code>，仅卸载有记录的安装，备份当前配置供重装复用。', dockerLink: 'Docker 静态包', composeLink: 'Compose 发布版本',
+    installHelp: '在联网 Linux 机器下载，完成后将 tar 包复制到离线机器。解压：<code>tar -xf docker-offline-*.tar</code>，进入解压出的同名文件夹，再执行 <code>sudo sh install_docker.sh</code>。首次安装读取包内 <code>daemon.json</code>，可在解包后修改；遇到已有 Docker 冲突时自动先卸载清理并备份配置再安装。单独卸载运行 <code>sudo sh uninstall_docker.sh</code>，支持常见包管理器与静态安装，保留镜像和卷数据。', dockerLink: 'Docker 静态包', composeLink: 'Compose 发布版本',
     waiting: '选择版本后自动显示下载命令', loading: '正在读取官方版本列表…', ready: '版本已就绪。', unavailable: '此架构暂无匹配的 Docker / Compose 版本，请选择其他架构。', retry: '请重新选择 CPU 架构重试。', package: '离线安装包',
     unsupported: '此浏览器不支持本地文件暂存，请使用下载命令', failed: '下载失败'
   },
   en: {
     settings: 'Installation settings · daemon.json', root: 'Data directory', mirrors: 'Registry mirrors (optional, comma-separated)',
-    size: 'Log file size (k/m/g)', count: 'Log files to keep', live: 'Keep containers running on daemon restart', yes: 'Enabled', no: 'Disabled',
+    driver: 'Log driver', size: 'Log file size (k/m/g)', count: 'Log files to keep', live: 'Keep containers running on daemon restart', yes: 'Enabled', no: 'Disabled',
+    preview: 'daemon.json preview', previewInvalid: 'Fix invalid settings to generate a valid daemon.json',
     badRoot: 'Use an absolute directory like /data/docker without spaces or relative segments.', badMirror: 'Enter comma-separated HTTP(S) origins without credentials, paths or parameters.',
+    badDriver: 'Select a supported Docker log driver.',
     badSize: 'Enter a positive log size with k, m or g, e.g. 10m.', badCount: 'Enter a positive number of log files.',
     resources: 'Related resources', binariesGuide: 'Docker binary installation guide', composeGuide: 'Compose installation guide', online: 'Online installation', onlineHelp: 'The installation script is provided by LinuxMirrors and guides you through Docker installation and mirror selection. Run as root on an online Linux host; requires Bash and curl.', onlineLink: 'LinuxMirrors installation guide',
-    offline: 'Offline installation', offlineHelp: 'For a fresh installation on systemd Linux. Includes an installation guide, Docker binaries, Compose, daemon.json, a service unit, checksums and install/uninstall scripts.',
+    offline: 'Offline installation', offlineHelp: 'For systemd Linux. Includes an installation guide, Docker binaries, Compose, daemon.json, a service unit, checksums and install/uninstall scripts.',
     chooseArch: 'Select CPU architecture', currentArch: 'Current: ', chooseVersion: 'Select CPU architecture first', versionUnavailable: 'Shared version unavailable; select another version', cpu: 'CPU architecture', dockerVersion: 'Docker version', download: 'Download', stop: 'Stop download', share: 'Share', downloadCommand: 'Download offline bundle',
-    installHelp: 'Download on an online Linux host, then transfer the tar to the offline machine. Extract with <code>tar -xf docker-offline-*.tar</code>, enter the extracted folder, then run <code>sudo sh install_docker.sh</code>. Edit <code>daemon.json</code> before first install if needed. Reinstalls prefer <code>daemon.json.bak</code>. Uninstall with <code>sudo sh uninstall_docker.sh</code>; only recorded installations are removed and the current configuration is saved for reinstall.', dockerLink: 'Docker binaries', composeLink: 'Compose releases',
+    installHelp: 'Download on an online Linux host, then transfer the tar to the offline machine. Extract with <code>tar -xf docker-offline-*.tar</code>, enter the extracted folder, then run <code>sudo sh install_docker.sh</code>. Edit <code>daemon.json</code> before first install if needed; conflicting Docker installations are automatically uninstalled with config backup before installing. Run <code>sudo sh uninstall_docker.sh</code> to remove package-manager or static Docker installations while keeping images and volumes.', dockerLink: 'Docker binaries', composeLink: 'Compose releases',
     waiting: 'Select versions to show the download command', loading: 'Loading official versions…', ready: 'Versions ready.', unavailable: 'No matching Docker / Compose versions for this architecture. Choose another architecture.', retry: 'Select the CPU architecture again to retry.', package: 'Offline bundle',
     unsupported: 'Local file storage is unavailable. Use the download command.', failed: 'Download failed'
   }
@@ -40,11 +44,14 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
   const docker = panel.querySelector('#install-docker');
   const settings = panel.querySelector('#docker-settings');
   const errorMessage = panel.querySelector('#docker-error');
+  const daemonPreview = panel.querySelector('#docker-daemon-preview');
+  const copyDaemon = panel.querySelector('[data-copy="docker-daemon-preview"]');
   const inputs = Object.entries(defaults).map(([key, value]) => {
     const input = panel.querySelector('#docker-' + key);
     input.value = shared?.[key] ?? value;
     return [key, input];
   });
+  const inputMap = Object.fromEntries(inputs);
   let config;
   const version = buildVersion;
   let selectedArch = '', selectedArchLabel = '', requestedDocker = '';
@@ -93,10 +100,16 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
   const shareMessages = () => text === translations.en ? messages.en : messages['zh-CN'];
   const invalidate = () => {
     downloadCommand = '';
-    const result = configuration(currentOptions());
+    const options = currentOptions();
+    const usesRotation = logDriversWithRotation.has(options.driver);
+    inputMap.size.disabled = !usesRotation;
+    inputMap.count.disabled = !usesRotation;
+    const result = configuration(options);
     config = result.config;
     errorMessage.hidden = !result.error;
     errorMessage.textContent = text[result.error] || '';
+    daemonPreview.textContent = config ? JSON.stringify(config, null, 2) : text.previewInvalid;
+    copyDaemon.disabled = !config;
     if (docker.value && composeVersion && config) {
       const args = [window.location.origin, selectedArch, docker.value, composeVersion, version];
       if (inputs.some(([key, input]) => input.value.trim() !== defaults[key])) args.push(JSON.stringify(config));
@@ -105,6 +118,7 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     renderCommand(); renderPackage(); ready();
   };
   settings.addEventListener('input', invalidate);
+  settings.addEventListener('change', invalidate);
   async function load() {
     if (!selectedArch) return;
     const current = ++generation, requestedVersion = requestedDocker;

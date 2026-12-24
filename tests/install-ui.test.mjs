@@ -248,6 +248,17 @@ test('browser bundle keeps every file under one folder with working relative che
   panel.querySelector('#docker-root').value = '/srv/docker';
   panel.querySelector('#docker-settings').listeners.input();
   assert.match(panel.querySelector('#install-command').textContent, /srv\/docker/);
+  assert.equal(JSON.parse(panel.querySelector('#docker-daemon-preview').textContent)['data-root'], '/srv/docker');
+  assert.equal(panel.querySelector('[data-copy="docker-daemon-preview"]').disabled, false);
+  panel.querySelector('#docker-driver').value = 'journald';
+  panel.querySelector('#docker-settings').listeners.change();
+  assert.equal(panel.querySelector('#docker-size').disabled, true);
+  assert.equal(panel.querySelector('#docker-count').disabled, true);
+  assert.equal('log-opts' in JSON.parse(panel.querySelector('#docker-daemon-preview').textContent), false);
+  panel.querySelector('#docker-driver').value = 'json-file';
+  panel.querySelector('#docker-settings').listeners.change();
+  assert.equal(panel.querySelector('#docker-size').disabled, false);
+  assert.equal(panel.querySelector('#docker-count').disabled, false);
   await panel.querySelector('#install-download').listeners.click();
   assert.ok(saved, panel.querySelector('#install-status').textContent);
   const archive = Buffer.from(await saved.arrayBuffer());

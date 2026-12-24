@@ -37,6 +37,7 @@ export function restoreInstallShare(hash) {
   if (params.get('v') !== '1' || !Object.hasOwn(fields, mode)
     || [...params.keys()].some(key => !['mode', 'v', ...fields[mode]].includes(key) || params.getAll(key).length !== 1)) return null;
   const options = Object.fromEntries(fields[mode].map(key => [key, params.get(key)]));
+  if (mode === 'docker' && options.driver === null) options.driver = dockerDefaults.driver;
   if (mode === 'k3s' && options.helm === null) options.helm = 'none';
   if (Object.values(options).some(value => value === null) || !validOptions(mode, options)) return null;
   return { mode, options };

@@ -1,6 +1,5 @@
 {
   "data-root": "/var/lib/docker",
-  "userland-proxy-path": "/usr/bin/docker-proxy",
   "registry-mirrors": [],
   "log-driver": "json-file",
   "log-opts": {

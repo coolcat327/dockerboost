@@ -7,6 +7,15 @@ fail() {
   exit 1
 }
 
+auto_yes=false
+for arg do
+  case "$arg" in
+    -y|--yes) auto_yes=true ;;
+    -h|--help) echo '用法：sudo sh install_docker.sh [-y|--yes]'; exit 0 ;;
+    *) fail "未知选项：${arg}。用法：sudo sh install_docker.sh [-y|--yes]" ;;
+  esac
+done
+
 # Check privileges, platform and bundle contents before making system changes.
 [ "$(id -u)" = 0 ] || fail '当前用户权限不足，安装 Docker 需要管理员权限。请切换到 root 用户后执行 sh install_docker.sh，或使用 sudo sh install_docker.sh。'
 command -v systemctl >/dev/null || fail '需要 systemd Linux'
@@ -26,23 +35,10 @@ for version in "$docker" "$compose"; do
   case "$version" in *[!0-9.]*) fail '版本无效' ;; esac
   printf '%s\n' "$version" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$' || fail '版本无效'
 done
-if exists "$state"; then
-  check_state
-  [ "$(cat "$state/package")" = "$arch/$docker/$compose" ] || fail '已有其他版本的安装记录，请先卸载再更换版本'
-  [ "$(cat "$state/status")" = installed ] || fail '上次安装/卸载未完成，请先运行配套卸载脚本恢复'
-  echo '已安装，无需重复安装；保留当前配置。'
-  exit 0
-fi
 actual=$(uname -m)
 [ "$arch:$actual" != armhf:armv7l ] || actual=armhf
 [ "$actual" = "$arch" ] || fail '安装包与 CPU 架构不匹配'
 [ -f "docker-$docker.tgz" ] && [ -f docker-compose ] && [ -f daemon.json ] && [ -f docker.service ] || fail '安装包不完整'
-if command -v docker >/dev/null || exists /usr/local/bin/docker || systemctl cat docker.service >/dev/null 2>&1 || systemctl cat docker.socket >/dev/null 2>&1 || systemctl cat containerd.service >/dev/null 2>&1 || exists /etc/systemd/system/docker.service; then
-  fail '检测到现有 Docker，请先备份并手动处理旧安装，避免覆盖。'
-fi
-for existing in /etc/systemd/system/docker.service.d /etc/systemd/system/multi-user.target.wants/docker.service; do
-  exists "$existing" && fail "存在 Docker 服务配置，拒绝覆盖：$existing"
-done
 reuse_backup=false
 if exists "$backup"; then
   check_parents "$backup"
@@ -64,35 +60,55 @@ else
   cp daemon.json "$work/daemon.json"
   # The final proxy path does not exist until after installation.
   sed 's|"/usr/bin/docker-proxy"|"'"$work"'/docker/docker-proxy"|g' "$work/daemon.json" > "$work/check.json"
-  "$work/docker/dockerd" --validate --config-file="$work/check.json"
+  PATH="$work/docker:$PATH" "$work/docker/dockerd" --validate --config-file="$work/check.json"
 fi
 
-# Prepare the uninstall manifest and reject conflicts before writing system files.
-: > "$work/files"
-record() {
+# Check conflicts and validate target paths before writing system files.
+has_conflict() {
+  if command -v docker >/dev/null 2>&1 || command -v docker-compose >/dev/null 2>&1 || exists /usr/local/bin/docker || exists /usr/local/bin/docker-compose || systemctl cat docker.service >/dev/null 2>&1 || systemctl cat docker.socket >/dev/null 2>&1 || systemctl cat containerd.service >/dev/null 2>&1; then
+    return 0
+  fi
+  for existing in /etc/systemd/system/docker.service /etc/systemd/system/docker.socket /etc/systemd/system/containerd.service /etc/systemd/system/docker.service.d /etc/systemd/system/docker.socket.d /etc/systemd/system/containerd.service.d /etc/systemd/system/multi-user.target.wants/docker.service /usr/local/lib/docker/cli-plugins/docker-compose /usr/bin/docker-compose; do
+    if exists "$existing"; then return 0; fi
+  done
+  for binary in "$work"/docker/*; do
+    [ -f "$binary" ] && [ ! -L "$binary" ] || fail '静态包包含非普通程序文件'
+    name=$(basename -- "$binary")
+    if command -v "$name" >/dev/null 2>&1 || exists "/usr/bin/$name"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if has_conflict; then
+  echo '检测到已有 Docker 或冲突文件，需要先卸载现有 Docker 后再安装（保留镜像、容器和卷数据，并备份 daemon.json）。'
+  confirm '确认先卸载现有 Docker 再继续安装？'
+  DOCKERBOOST_LOCK_HELD=1 sh "$bundle_dir/uninstall_docker.sh" -y
+  hash -r
+  if [ "$reuse_backup" = false ] && exists "$backup"; then
+    check_parents "$backup"
+    [ -f "$backup" ] && [ ! -L "$backup" ] || fail '配置备份不是普通文件'
+    cp -p -- "$backup" "$work/daemon.json"
+    reuse_backup=true
+    echo '检测到配置备份，将直接使用备份配置。'
+  fi
+fi
+
+check_target() {
   check_parents "$1"
   if exists "$1"; then
     [ "$1" = /etc/docker/daemon.json ] && [ -f "$1" ] && [ ! -L "$1" ] || fail "目标已存在，拒绝覆盖：$1"
   fi
-  printf '%s\n' "$1" >> "$work/files"
 }
 for binary in "$work"/docker/*; do
   [ -f "$binary" ] && [ ! -L "$binary" ] || fail '静态包包含非普通程序文件'
   command -v "$(basename -- "$binary")" >/dev/null && fail "已有同名程序：$(basename -- "$binary")"
-  record "/usr/bin/$(basename -- "$binary")"
+  check_target "/usr/bin/$(basename -- "$binary")"
 done
 for target in /usr/local/lib/docker/cli-plugins/docker-compose /usr/bin/docker-compose /etc/docker/daemon.json /etc/systemd/system/docker.service /etc/systemd/system/multi-user.target.wants/docker.service; do
-  record "$target"
+  check_target "$target"
 done
-# Publish only small metadata files before the first managed change.
-mkdir -m 700 "$state.pending" || fail '存在未完成的安装记录暂存目录，请先检查'
-pending_owned=true
-cp "$work/files" "$state.pending/files"
-printf '%s\n' dockerboost-offline-v1 > "$state.pending/format"
-printf '%s\n' "$arch/$docker/$compose" > "$state.pending/package"
-echo pending > "$state.pending/status"
-mv "$state.pending" "$state"
-pending_owned=false
 
 mkdir -p /usr/bin /usr/local/lib/docker/cli-plugins /etc/docker /etc/systemd/system
 if [ -f /etc/docker/daemon.json ] && [ ! -f "$backup" ]; then
@@ -117,5 +133,10 @@ compose_version=$(docker compose version)
 printf 'docker compose 可用：%s\n' "$compose_version"
 compose_version=$(docker-compose version)
 printf 'docker-compose 可用：%s\n' "$compose_version"
-echo installed > "$state/status"
 echo '安装完成。离线镜像请使用 docker load -i image.tar。'
+echo '当前生效配置 (/etc/docker/daemon.json)：'
+cat /etc/docker/daemon.json
+printf '\n'
+echo '如果以上配置不符合预期，请修改配置后校验并重启 Docker：'
+echo '  sudo vi /etc/docker/daemon.json'
+echo '  sudo /usr/bin/dockerd --validate --config-file=/etc/docker/daemon.json && sudo systemctl restart docker'

@@ -39,7 +39,22 @@
 }
 [data-panel="install"] details[open] summary::after { transform:translateY(2px) rotate(225deg); }
 [data-panel="install"] .docker-settings summary:hover { background:var(--accent-soft); }
-[data-panel="install"] .docker-settings fieldset { padding:18px; border-top:1px solid var(--line); }
+[data-panel="install"] .docker-settings-layout {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:20px; align-items:stretch;
+  padding:18px; border-top:1px solid var(--line);
+}
+[data-panel="install"] .docker-settings-form { margin:0; align-content:start; }
+[data-panel="install"] .docker-log-fields {
+  display:grid; grid-template-columns:minmax(0,1fr); align-items:end; gap:14px; min-width:0;
+}
+[data-panel="install"] .docker-daemon-preview {
+  display:flex; flex-direction:column; min-width:0; margin-top:0;
+}
+[data-panel="install"] .docker-daemon-preview .command-meta { padding:10px 16px; }
+[data-panel="install"] .docker-daemon-preview code {
+  flex:1; min-height:0; padding:12px 16px; font-size:0.8125rem; line-height:1.5;
+  white-space:pre; overflow:auto; max-height:22rem;
+}
 [data-panel="install"] #docker-error { color:var(--error); margin-top:10px; }
 [data-panel="install"] .k3s-base-header {
   display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;
@@ -124,12 +139,17 @@
   .install-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .install-actions { grid-column:1 / -1; gap:18px; }
   [data-panel="install"] .k3s-base-fields > :first-child { grid-column:1 / -1; }
-  [data-panel="install"] .install-options > :last-child { grid-column:1 / -1; }
+  [data-panel="install"] .docker-settings-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  [data-panel="install"] .docker-log-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  [data-panel="install"] .docker-full-row { grid-column:1 / -1; }
   [data-panel="install"] .k3s-group { grid-template-columns:repeat(3,minmax(0,1fr)); }
   [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:span 2; }
 }
 @container workspace (min-width:47.5rem) {
   [data-panel="install"] :is(.install-package-grid,.k3s-inventory,.k3s-workflows) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  [data-panel="install"] .docker-settings-layout { grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); }
+  [data-panel="install"] .docker-daemon-preview { height:0; min-height:100%; }
+  [data-panel="install"] .docker-daemon-preview code { max-height:none; }
   [data-panel="install"] .k3s-workflows > div + div { border-block-start:0; border-inline-start:1px solid var(--line); }
 }
 @container workspace (min-width:57.5rem) {
@@ -138,9 +158,6 @@
   [data-panel="install"] .k3s-base-fields { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr) 17.5rem; }
   [data-panel="install"] .k3s-base-fields > :first-child { grid-column:auto; }
   [data-panel="install"] .k3s-actions { align-self:start; margin-top:calc(.9375rem * 1.5 + 9px); }
-  [data-panel="install"] .install-options { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  [data-panel="install"] .install-options > :last-child { grid-column:auto; }
-  [data-panel="install"] .docker-mirrors { grid-column:span 2; }
   [data-panel="install"] .k3s-four { grid-template-columns:repeat(4,minmax(0,1fr)); }
   [data-panel="install"] .k3s-group { grid-template-columns:1.45fr 1.25fr 1fr 2.5fr 7rem; }
   [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:auto; }

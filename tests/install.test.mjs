@@ -70,6 +70,9 @@ if [ "$1" = --version ]; then exit 0; fi
 config="\${2#--config-file=}"
 proxy=$(sed -n 's/.*"userland-proxy-path": "\\([^"]*\\)".*/\\1/p' "$config")
 if [ -z "$proxy" ]; then
+  proxy=$(command -v docker-proxy || true)
+fi
+if [ -z "$proxy" ]; then
   echo 'invalid userland-proxy-path: userland-proxy is enabled, but userland-proxy-path is not set' >&2
   exit 1
 fi
@@ -80,16 +83,17 @@ fi
     await writeFile(join(temp, 'daemon.json'), files['daemon.json']);
     const installer = files['install_docker.sh'];
     const start = installer.indexOf('work=$(mktemp -d)');
-    const end = installer.indexOf('# Prepare the uninstall manifest');
+    const end = installer.indexOf('# Check conflicts and validate target paths');
     const result = spawnSync('bash', ['-euo', 'pipefail'], {
       cwd: temp, encoding: 'utf8',
       input: `docker=29.9.0\n${installer.slice(start, end)}\ncat "$work/daemon.json"\n`
     });
     assert.equal(result.status, 0, result.stderr);
     const config = JSON.parse(result.stdout);
-    assert.equal(config['userland-proxy-path'], '/usr/bin/docker-proxy');
+    assert.equal('userland-proxy-path' in config, false);
+    assert.equal(config['log-driver'], 'json-file');
     assert.deepEqual(config['registry-mirrors'], []);
-    assert.equal(JSON.parse(files['daemon.json'])['userland-proxy-path'], '/usr/bin/docker-proxy');
+    assert.deepEqual(Object.keys(JSON.parse(files['daemon.json'])), ['data-root', 'registry-mirrors', 'log-driver', 'log-opts', 'live-restore']);
   } finally { await rm(temp, { recursive: true, force: true }); }
 });
 
@@ -114,14 +118,18 @@ test('missing firewall utilities stop the installer before unpacking or system c
 
 test('Docker settings validate before download and produce a typed daemon.json', () => {
   for (const [key, value] of [['root', '/bad path'], ['root', '/data/../etc'], ['mirrors', 'invalid'],
-    ['mirrors', 'https://user:pass@mirror.example'], ['size', '0m'], ['count', '0']]) {
+    ['mirrors', 'https://user:pass@mirror.example'], ['driver', 'invalid'], ['size', '0m'], ['count', '0']]) {
     assert.ok(configuration({ ...defaults, [key]: value }).error);
   }
   const { config } = configuration({ root: '/srv/docker', mirrors: 'https://one.example, http://two.example:5000',
-    size: '20m', count: '5', live: 'false' });
+    driver: 'local', size: '20m', count: '5', live: 'false' });
   assert.deepEqual(config['registry-mirrors'], ['https://one.example', 'http://two.example:5000']);
+  assert.equal(config['log-driver'], 'local');
   assert.equal(config['live-restore'], false);
   assert.deepEqual(config['log-opts'], { 'max-size': '20m', 'max-file': '5' });
+  const { config: journaldConfig } = configuration({ ...defaults, driver: 'journald', size: '0m', count: '0' });
+  assert.equal(journaldConfig['log-driver'], 'journald');
+  assert.equal('log-opts' in journaldConfig, false);
 });
 
 test('installation upstream aborts stalled headers after 30 seconds', async t => {
