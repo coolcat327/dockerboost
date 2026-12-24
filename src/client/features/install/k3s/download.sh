@@ -76,15 +76,21 @@ asset() {
   local endpoint=$1 selected=$2 kind=$3 file=$4
   printf 'Downloading: %s\n' "$file"
   local dest="release/$file" part="release/$file.part"
-  local attempt=0 delay=1 allow_resume=1 curl_status=0
+  local attempt=0 delay=1 allow_resume=1 curl_status=0 segments=0 before_bytes=0 after_bytes=0
   while :; do
+    before_bytes=0
+    if [[ -f $part ]]; then
+      before_bytes=$(wc -c < "$part" 2>/dev/null | tr -d '[:space:]')
+      [[ $before_bytes =~ ^[0-9]+$ ]] || before_bytes=0
+    fi
     local flags=(-fsSL)
     [[ ! -t 2 ]] || flags=(-fSL --progress-bar)
     flags+=(--connect-timeout 30 --speed-limit 1024 --speed-time 30)
-    if [[ $allow_resume -eq 1 && -s $part ]]; then
+    if [[ $allow_resume -eq 1 && $before_bytes -gt 0 ]]; then
       flags+=(-C -)
     else
       rm -f -- "$part"
+      before_bytes=0
     fi
     curl_status=0
     curl "${flags[@]}" --get --data-urlencode "arch=$arch" --data-urlencode "release=$selected" --data-urlencode "kind=$kind" --data-urlencode "version=$version" -o "$part" "$origin/api/install/k3s/$endpoint" &
@@ -98,6 +104,21 @@ asset() {
     if [[ $curl_status -eq 33 ]]; then
       allow_resume=0
       rm -f -- "$part"
+    fi
+    after_bytes=0
+    if [[ -f $part ]]; then
+      after_bytes=$(wc -c < "$part" 2>/dev/null | tr -d '[:space:]')
+      [[ $after_bytes =~ ^[0-9]+$ ]] || after_bytes=0
+    fi
+    if [[ $allow_resume -eq 1 && $((after_bytes - before_bytes)) -ge 65536 && $segments -lt 200 ]]; then
+      segments=$((segments + 1))
+      attempt=0 delay=1
+      printf 'Resuming %s from %s bytes\n' "$file" "$after_bytes" >&2
+      sleep 1 &
+      child=$!
+      wait "$child"
+      child=''
+      continue
     fi
     if [[ $attempt -ge 5 ]]; then
       rm -f -- "$part"

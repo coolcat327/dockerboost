@@ -127,7 +127,9 @@ download_image() {
     }
     trap stop_blob 0
     trap 'exit 1' HUP INT TERM
-    attempt=0 delay=1 allow_resume=1 auto_fallback=0 auto_disabled=0
+    attempt=0 delay=1 allow_resume=1 auto_fallback=0 auto_disabled=0 segments=0
+    progress_threshold=${DOCKERBOOST_PROGRESS_RESET_BYTES:-65536}
+    case "$progress_threshold" in ''|*[!0-9]*) progress_threshold=65536;; esac
     while :; do
       rm -f -- "$job_dir/errors/${expected_hex}.retry"
       existing=0
@@ -187,6 +189,25 @@ download_image() {
         elif [ "$req_source" = auto ] && [ "$resolved" != auto ] && [ "$curl_status" -eq 22 ] && grep -q '404' "$path.error" 2>/dev/null; then
           auto_disabled=1
         fi
+      fi
+      after_bytes=0
+      if [ -f "$part" ]; then
+        after_bytes=$(wc -c < "$part" 2>/dev/null || printf 0)
+        after_bytes=$(printf '%s' "$after_bytes" | tr -d '[:space:]')
+        case "$after_bytes" in ''|*[!0-9]*) after_bytes=0;; esac
+      fi
+      advanced=$((after_bytes - existing))
+      if [ "$allow_resume" -eq 1 ] && [ "$advanced" -ge "$progress_threshold" ] && [ "$after_bytes" -lt "$size" ] && [ "$segments" -lt 200 ]; then
+        segments=$((segments + 1))
+        attempt=0
+        delay=1
+        printf 'resume\n' > "$job_dir/errors/${expected_hex}.retry"
+        printf 'Resuming %s · %.19s from %s/%s bytes\n' "$image" "$digest" "$after_bytes" "$size" >&2
+        sleep 1 &
+        child=$!
+        wait "$child"
+        child=''
+        continue
       fi
       if [ "$attempt" -ge 5 ]; then
         rm -f -- "$part" "$path"

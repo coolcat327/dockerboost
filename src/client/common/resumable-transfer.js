@@ -3,6 +3,9 @@ import { Sha256 } from './sha256.js';
 
 export const DEFAULT_TRANSFER_RETRY_DELAYS = [1000, 2000, 4000, 8000, 8000];
 export const DEFAULT_TRANSFER_IDLE_TIMEOUT_MS = 30000;
+export const DEFAULT_PROGRESS_RESET_BYTES = 64 * 1024;
+export const DEFAULT_PROGRESS_RESUME_DELAY_MS = 500;
+export const DEFAULT_MAX_RESUME_SEGMENTS = 200;
 
 export function parseContentRange(header) {
   const match = typeof header === 'string' && /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(header.trim());
@@ -72,6 +75,9 @@ export async function downloadResumableToOpfs({
   expectedSha256 = null,
   retryDelays = DEFAULT_TRANSFER_RETRY_DELAYS,
   idleTimeoutMs = DEFAULT_TRANSFER_IDLE_TIMEOUT_MS,
+  progressResetBytes = DEFAULT_PROGRESS_RESET_BYTES,
+  progressResumeDelayMs = DEFAULT_PROGRESS_RESUME_DELAY_MS,
+  maxResumeSegments = DEFAULT_MAX_RESUME_SEGMENTS,
   signal,
   onProgress,
   onRetryingChange,
@@ -83,8 +89,10 @@ export async function downloadResumableToOpfs({
   let targetSize = Number.isSafeInteger(expectedSize) && expectedSize >= 0 ? expectedSize : null;
   let resumed = false;
   let pendingInitial = initialResponse;
+  let consecutiveFailures = 0;
+  let totalSegments = 0;
 
-  for (let attempt = 0; ; attempt++) {
+  for (;;) {
     signal?.throwIfAborted();
     const wantResume = !pendingInitial && offset > 0 && (targetSize === null || offset < targetSize);
     try {
@@ -93,7 +101,7 @@ export async function downloadResumableToOpfs({
         response = pendingInitial;
         pendingInitial = null;
       } else {
-        response = await request({ attempt, offset, wantResume, signal });
+        response = await request({ attempt: consecutiveFailures, offset, wantResume, signal });
       }
       signal?.throwIfAborted();
 
@@ -106,7 +114,7 @@ export async function downloadResumableToOpfs({
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
-        onNonOkResponse?.(response.status, { attempt, wantResume });
+        onNonOkResponse?.(response.status, { attempt: consecutiveFailures, wantResume });
         throw new Error(`${errorLabel} (${response.status})`);
       }
 
@@ -186,7 +194,10 @@ export async function downloadResumableToOpfs({
         await removeFile?.();
         throw error;
       }
-      if (Number.isSafeInteger(error?.received) && error.received > offset && (targetSize === null || error.received < targetSize)) {
+      const advanced = Number.isSafeInteger(error?.received) && error.received > offset && (targetSize === null || error.received < targetSize)
+        ? error.received - offset
+        : 0;
+      if (advanced > 0) {
         offset = error.received;
         onProgress?.(offset);
       } else if (offset === 0) {
@@ -194,11 +205,23 @@ export async function downloadResumableToOpfs({
         onProgress?.(0);
       }
       if (error?.fatalDigest) throw error;
-      if (attempt >= retryDelays.length) {
-        await removeFile?.();
-        throw Object.assign(error instanceof Error ? error : new Error(String(error)), { retryable: false });
+
+      // Long-lived edge connections can be recycled after several minutes even while transferring
+      // gigabytes smoothly. Meaningful forward progress resets consecutive failure counts.
+      let delay;
+      if (advanced >= progressResetBytes && totalSegments < maxResumeSegments) {
+        totalSegments++;
+        consecutiveFailures = 0;
+        delay = progressResumeDelayMs;
+      } else {
+        if (consecutiveFailures >= retryDelays.length) {
+          await removeFile?.();
+          throw Object.assign(error instanceof Error ? error : new Error(String(error)), { retryable: false });
+        }
+        delay = retryDelays[consecutiveFailures];
+        consecutiveFailures++;
       }
-      const delay = retryDelays[attempt];
+
       onRetryingChange?.(1);
       try {
         await waitWithSignal(delay, signal);

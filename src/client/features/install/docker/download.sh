@@ -51,14 +51,20 @@ download_asset() {
   file=$1 kind=$2
   dest="$work/$name/$file"
   part="$dest.part"
-  attempt=0 delay=1 allow_resume=1
+  attempt=0 delay=1 allow_resume=1 segments=0
   while :; do
+    before_bytes=0
+    if [ -f "$part" ]; then
+      before_bytes=$(wc -c < "$part" 2>/dev/null | tr -d '[:space:]')
+      case "$before_bytes" in ''|*[!0-9]*) before_bytes=0;; esac
+    fi
     if [ -t 2 ]; then set -- -fSL --progress-bar; else set -- -fsSL; fi
     set -- "$@" --connect-timeout 30 --speed-limit 1024 --speed-time 30
-    if [ "$allow_resume" -eq 1 ] && [ -s "$part" ]; then
+    if [ "$allow_resume" -eq 1 ] && [ "$before_bytes" -gt 0 ]; then
       set -- "$@" -C -
     else
       rm -f -- "$part"
+      before_bytes=0
     fi
     curl_status=0
     curl "$@" --get --data-urlencode "arch=$arch" --data-urlencode "docker=$docker" --data-urlencode "compose=$compose" --data-urlencode "version=$version" --data-urlencode "kind=$kind" -o "$part" "$origin/api/install/asset" &
@@ -72,6 +78,21 @@ download_asset() {
     if [ "$curl_status" -eq 33 ]; then
       allow_resume=0
       rm -f -- "$part"
+    fi
+    after_bytes=0
+    if [ -f "$part" ]; then
+      after_bytes=$(wc -c < "$part" 2>/dev/null | tr -d '[:space:]')
+      case "$after_bytes" in ''|*[!0-9]*) after_bytes=0;; esac
+    fi
+    if [ "$allow_resume" -eq 1 ] && [ "$((after_bytes - before_bytes))" -ge 65536 ] && [ "$segments" -lt 200 ]; then
+      segments=$((segments + 1))
+      attempt=0 delay=1
+      printf 'Resuming %s from %s bytes\n' "$file" "$after_bytes" >&2
+      sleep 1 &
+      child=$!
+      wait "$child"
+      child=''
+      continue
     fi
     if [ "$attempt" -ge 5 ]; then
       rm -f -- "$part"

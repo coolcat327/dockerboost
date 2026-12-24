@@ -65,3 +65,47 @@ test('runConcurrentPool respects concurrency limit and processes all items', asy
   assert.equal(peak, 2);
   assert.deepEqual(completed.sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
 });
+
+test('downloadResumableToOpfs resets failure budget on meaningful forward progress across many segments', async () => {
+  const dir = new MemoryDirectory();
+  const segments = Array.from({ length: 8 }, (_, index) => String(index).repeat(16));
+  const payload = segments.join('');
+  const expectedSha256 = createHash('sha256').update(payload).digest('hex');
+  let calls = 0;
+
+  const result = await downloadResumableToOpfs({
+    getHandle: () => dir.getFileHandle('huge.bin', { create: true }),
+    removeFile: () => dir.removeEntry('huge.bin').catch(() => {}),
+    expectedSize: payload.length,
+    expectedSha256,
+    retryDelays: [0, 0], // Only 2 consecutive-failure retries, yet 8 forward-progress segments succeed.
+    progressResetBytes: 16,
+    progressResumeDelayMs: 0,
+    request: async ({ attempt, offset, wantResume }) => {
+      // Because every previous cut advanced >= 16 bytes, consecutive failure attempt stays 0.
+      assert.equal(attempt, 0);
+      const chunk = segments[calls++];
+      const isLast = calls === segments.length;
+      const headers = wantResume
+        ? { 'Content-Range': `bytes ${offset}-${payload.length - 1}/${payload.length}` }
+        : { 'Content-Length': String(payload.length) };
+      let sent = false;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(new TextEncoder().encode(chunk));
+            if (isLast) controller.close();
+          } else {
+            controller.error(new Error('net::ERR_CONTENT_LENGTH_MISMATCH'));
+          }
+        }
+      }), { status: wantResume ? 206 : 200, headers });
+    }
+  });
+
+  assert.equal(calls, 8);
+  assert.equal(result.size, payload.length);
+  assert.equal(result.resumed, true);
+  assert.equal(result.sha256, expectedSha256);
+});

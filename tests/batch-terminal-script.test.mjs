@@ -360,3 +360,38 @@ fs.writeFileSync(out, '${fullPayload}');
     assert.deepEqual(log2.map(x => x.source), ['source=mirror-gcr', 'source=mirror-gcr', 'source=auto', 'source=auto']);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('download-images.sh completes large blobs across more than 5 forward-progress resume segments', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dockerboost-multi-segment-'));
+  try {
+    await mkdir(join(dir, 'bin'));
+    await writeFile(join(dir, 'bin/sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const chunks = Array.from({ length: 8 }, (_, index) => String(index).repeat(16));
+    const fullPayload = chunks.join('');
+    const fullDigest = `sha256:${createHash('sha256').update(fullPayload).digest('hex')}`;
+    const helper = join(dir, 'download.sh');
+    await writeFile(helper, await readFile(resolve('public/download-images.sh')));
+    await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
+if (url.endsWith('/api/download-plan')) {
+  fs.writeFileSync(out, JSON.stringify({image:'vllm:large',repository:'vllm/vllm-openai',source:'mirror-gcr',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  process.exit(0);
+}
+const chunks = ${JSON.stringify(chunks)};
+const count = fs.existsSync(process.env.COUNTER) ? Number(fs.readFileSync(process.env.COUNTER)) : 0;
+fs.writeFileSync(process.env.COUNTER, String(count + 1));
+if (count > 0 && !args.includes('-C')) process.exit(99);
+fs.appendFileSync(out, chunks[count]);
+if (count + 1 < chunks.length) process.exit(18);
+`, { mode: 0o755 });
+    const result = spawnSync('sh', [helper, 'https://example.com', 'vllm:large', 'linux/amd64', 'mirror-gcr'], {
+      cwd: dir, encoding: 'utf8',
+      env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, COUNTER: join(dir, 'counter'), DOCKERBOOST_PROGRESS_RESET_BYTES: '16' }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(await readFile(join(dir, 'counter'), 'utf8'), '8');
+    const extracted = spawnSync('tar', ['-xOf', join(dir, 'vllm_large_linux_amd64.tar'), `blobs/sha256/${fullDigest.slice(7)}`], { encoding: 'utf8' });
+    assert.equal(extracted.stdout, fullPayload);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
