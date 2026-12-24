@@ -17,6 +17,12 @@ export const config = {
       composeReleases: 'https://github.com/docker/compose/releases',
       dockerBinariesGuide: 'https://docs.docker.com/engine/install/binaries/',
       composeGuide: 'https://docs.docker.com/compose/install/linux/',
+      k3sReleases: 'https://github.com/k3s-io/k3s/releases',
+      k3sAirgapGuide: 'https://docs.k3s.io/installation/airgap',
+      k3sHaGuide: 'https://docs.k3s.io/datastore/ha-embedded',
+      k3sCertificateGuide: 'https://docs.k3s.io/cli/certificate',
+      helmReleases: 'https://github.com/helm/helm/releases',
+      helmInstallGuide: 'https://helm.sh/docs/intro/install/',
     },
   },
   imageSources: [

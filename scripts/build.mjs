@@ -167,7 +167,7 @@ for (const [key, value] of Object.entries(config.site.links)) {
 }
 const escapeHtml = (value) => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll("'", '&#39;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const html = sourceHtml
-  .replace(/__CONFIG_([A-Za-z]+)__/g, (_, key) => {
+  .replace(/__CONFIG_([A-Za-z][A-Za-z0-9]*)__/g, (_, key) => {
     if (!Object.hasOwn(pageConfig, key)) throw new Error(`Unknown page config: ${key}`);
     return escapeHtml(pageConfig[key]);
   })

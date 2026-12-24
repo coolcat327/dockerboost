@@ -696,37 +696,32 @@ test('Helm catalog merges official latest markers with maintained history withou
   const urls = [];
   t.mock.method(globalThis, 'fetch', async url => {
     urls.push(new URL(url));
-    return new Response(url.includes('helm4-latest-version') ? 'v4.4.0\n' : 'v3.22.2\n');
+    return new Response('v4.4.0\n');
   });
   const catalog = await request('/api/install/k3s/helm/catalog');
   assert.equal(catalog.status, 200);
   const { versions } = await catalog.json();
-  assert.deepEqual(versions.slice(0, 2), ['v4.4.0', 'v3.22.2']);
-  assert.ok(versions.includes('v4.2.4') && versions.includes('v3.20.2'));
+  assert.deepEqual(versions.slice(0, 2), ['v4.4.0', 'v4.3.3']);
+  assert.ok(versions.includes('v4.2.4') && versions.every(version => version.startsWith('v4.')));
   assert.equal(new Set(versions).size, versions.length);
   assert.deepEqual(urls.map(url => url.origin + url.pathname), [
-    'https://get.helm.sh/helm4-latest-version', 'https://get.helm.sh/helm3-latest-version'
+    'https://get.helm.sh/helm4-latest-version'
   ]);
   assert.ok(urls.every(url => /^\d+$/.test(url.searchParams.get('ts'))));
 });
 
 test('Helm marker failures and invalid versions preserve the latest known releases and history', async t => {
   let helm4 = new Response('v4.3.2');
-  let helm3 = new Response('unavailable', { status: 403 });
-  t.mock.method(globalThis, 'fetch', async url => url.includes('helm4-latest-version') ? helm4 : helm3);
+  t.mock.method(globalThis, 'fetch', async () => helm4);
   let catalog = await request('/api/install/k3s/helm/catalog');
   assert.equal(catalog.status, 200);
   const history = (await catalog.json()).versions;
-  assert.deepEqual(history.slice(0, 2), ['v4.3.3', 'v3.22.2']);
-  assert.ok(history.includes('v4.3.2'));
-  helm4 = new Response('v4.4.0-rc.1');
-  helm3 = new Response('v4.4.1');
-  catalog = await request('/api/install/k3s/helm/catalog');
-  assert.deepEqual((await catalog.json()).versions, history);
-  helm4 = new Response('unavailable', { status: 503 });
-  helm3 = new Response('v3.23.0');
-  catalog = await request('/api/install/k3s/helm/catalog');
-  assert.deepEqual((await catalog.json()).versions.slice(0, 2), ['v4.3.3', 'v3.23.0']);
+  assert.deepEqual(history.slice(0, 2), ['v4.3.3', 'v4.3.2']);
+  for (const response of [new Response('v4.4.0-rc.1'), new Response('v3.23.0'), new Response('unavailable', { status: 503 })]) {
+    helm4 = response;
+    catalog = await request('/api/install/k3s/helm/catalog');
+    assert.deepEqual((await catalog.json()).versions, history);
+  }
 });
 
 test('Helm assets are pinned to the selected Linux architecture', async t => {
@@ -746,5 +741,6 @@ test('Helm assets are pinned to the selected Linux architecture', async t => {
   assert.equal((await request(path.replace('arm64', 'invalid') + 'archive')).status, 400);
   assert.equal((await request(path.replace('v4.1.0', 'v4.1.0-rc.1') + 'archive')).status, 400);
   assert.equal((await request(path + 'invalid')).status, 400);
+  assert.equal((await request(path.replace('v4.1.0', 'v3.19.0') + 'archive')).status, 400);
   assert.equal(urls.length, 2);
 });

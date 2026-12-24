@@ -10,7 +10,7 @@
 
 ## 准备一次，分发同一份包
 
-在联网端的 DockerBoost 安装页选 K3s、架构和版本，可同时选择 Helm 版本或不安装（默认）。填写节点清单及集群参数后下载一次。浏览器从同一官方 K3s 发行版获取二进制、离线镜像、校验清单和官方脚本，核对二进制与镜像的 SHA-256。选择 Helm 时也下载并校验相同架构的 Helm 官方归档。`release/VERSION` 记录 K3s 发行标签和架构。不要混用不同版本、架构或多次下载的包。
+在联网端的 DockerBoost 安装页选 K3s、架构和版本，可同时选择 Helm 4 版本或不安装（默认）。填写节点清单及集群参数后下载一次。浏览器从同一官方 K3s 发行版获取二进制、离线镜像、校验清单和官方脚本，核对二进制与镜像的 SHA-256。选择 Helm 时也下载并校验相同架构的 Helm 官方归档。`release/VERSION` 记录 K3s 发行标签和架构。不要混用不同版本、架构或多次下载的包。
 
 所有节点使用相同架构的全新 systemd Linux，准备 Bash、iproute2、OpenSSL、GNU coreutils（含 date、install、sha256sum）、awk、grep、sed 及常见系统命令。离线重打包需要 tar，选择安装 Helm 还需 tar 和 cmp。无需 Docker、Python 或 rsync。启用 SELinux 时提前离线安装 k3s-selinux 及依赖。请先按官方要求准备内核、cgroup、时间同步、唯一节点地址和内网连通性。节点可访问 Server TCP 6443，Server 之间开放 TCP 2379/2380，节点间按需开放 TCP 10250、默认 VXLAN UDP 8472（仅可信内网）。预留足够空间容纳镜像、解压层、卷和快照。数据目录和 /etc/rancher/k3s 必须是空目录或尚未创建，路径不得包含符号链接。请使用专用目录，勿混放其他数据。脚本不调整防火墙、不配置 VIP、不安装系统依赖。业务镜像另行离线准备。
 

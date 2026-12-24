@@ -21,6 +21,11 @@ export const feature = {
         ? (en ? 'Embedded etcd HA cluster with 3 servers and 1 agent by default. Servers also run workloads.' : '内置 etcd 高可用集群，默认 3 台 Server 和 1 台 Agent，Server 也参与工作负载调度。')
         : language.description;
       k3s?.setLanguage(en);
+      if (active) {
+        for (const node of k3sPanel.querySelectorAll('[data-k3s-resource]')) {
+          node.textContent = language.k3sResources[node.dataset.k3sResource];
+        }
+      }
     }
     function select(next) {
       active = next;
@@ -28,7 +33,7 @@ export const feature = {
       k3sButton.setAttribute('aria-pressed', String(active));
       panel.querySelector('#install-docker-panel').hidden = active;
       k3sPanel.hidden = !active;
-      if (active) k3s ??= initK3s(k3sPanel, { flash, shared: shared?.mode === 'k3s' ? shared.options : undefined });
+      if (active) k3s ??= initK3s(k3sPanel.querySelector('#install-k3s-editor'), { flash, shared: shared?.mode === 'k3s' ? shared.options : undefined });
       render();
     }
     dockerButton.addEventListener('click', () => select(false));

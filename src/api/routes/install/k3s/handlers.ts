@@ -4,28 +4,22 @@ import { upstream } from '../upstream';
 import { helmHistory } from './helm-versions';
 
 const releasePattern = /^v1\.\d{1,3}\.\d{1,3}\+k3s\d{1,3}$/;
-const helmPattern = /^v[34]\.\d{1,3}\.\d{1,3}$/;
+const helmPattern = /^v4\.\d{1,3}\.\d{1,3}$/;
 
 export async function helmCatalog(request: Request) {
-  const majors = [4, 3];
   // Helm's installer also uses a cache-busting query for its latest-version files.
   // Share the same URL within each five-minute cache window.
   const stamp = Math.floor(Date.now() / 300000) * 300;
-  const latest = await Promise.allSettled(majors.map(async major => {
-    const response = await upstream(`https://get.helm.sh/helm${major}-latest-version?ts=${stamp}`, `Helm ${major}`, request.signal);
+  const known = [...helmHistory];
+  try {
+    const response = await upstream(`https://get.helm.sh/helm4-latest-version?ts=${stamp}`, 'Helm 4', request.signal);
     const release = (await response.text()).trim();
-    if (!helmPattern.test(release) || !release.startsWith(`v${major}.`)) throw new HttpError(`Helm ${major} latest unavailable`, 502);
-    return release;
-  }));
+    if (helmPattern.test(release)) known.push(release);
+  } catch {
+    // The maintained history remains available if the marker is unreachable.
+  }
   request.signal.throwIfAborted();
-  const groups = majors.map((major, index) => {
-    const known = helmHistory.filter(release => release.startsWith(`v${major}.`));
-    const current = latest[index];
-    if (current.status === 'fulfilled') known.push(current.value);
-    return [...new Set(known)].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  });
-  // Keep the latest known version of each major visible before the history.
-  const versions = [...groups.map(group => group[0]), ...groups.flatMap(group => group.slice(1))];
+  const versions = [...new Set(known)].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   return jsonResponse({ versions }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 }
 

@@ -153,7 +153,7 @@ test('optional Helm archive is pinned, verified and preserved through offline re
   assert.equal(readFileSync(join(cwd, 'expanded/k3s-offline', archive), 'utf8'), files[archive]);
   assert.match(readFileSync(join(cwd, 'expanded/k3s-offline/dist-info.txt'), 'utf8'), /^helm=v4\.1\.0$/m);
   writeFileSync(join(cwd, 'cluster.conf'), files['cluster.conf'].replace(helm, 'v3.19.0'));
-  assert.match(run('bash package.sh repack --check .').stderr, /本包没有配置的 Helm 版本/);
+  assert.match(run('bash package.sh repack --check .').stderr, /HELM_VERSION 无效/);
   writeFileSync(join(cwd, 'cluster.conf'), files['cluster.conf'].replace(helm, 'none'));
   assert.equal(run('bash package.sh repack --check .').status, 0);
   writeFileSync(join(cwd, archive), 'corrupt');
@@ -161,12 +161,12 @@ test('optional Helm archive is pinned, verified and preserved through offline re
 });
 
 test('Helm CLI installs locally, skips identical binaries and honors disabled or legacy configs', async t => {
-  const helm = 'v3.19.0';
+  const helm = 'v4.1.0';
   const { cwd, run, files } = await fixture(t, { helm });
   const archive = `release/helm-${helm}-linux-arm64.tar.gz`;
   mkdirSync(join(cwd, 'linux-arm64'));
   mkdirSync(join(cwd, 'bin'));
-  const binary = '#!/bin/sh\necho v3.19.0\n';
+  const binary = '#!/bin/sh\necho v4.1.0\n';
   writeFileSync(join(cwd, 'linux-arm64/helm'), binary);
   assert.equal(run(`tar -czf ${archive} linux-arm64/helm`).status, 0);
   writeFileSync(join(cwd, archive + '.sha256sum'), `${digest(readFileSync(join(cwd, archive)))}  ${archive.split('/').pop()}\n`);
@@ -638,6 +638,9 @@ test('installation share accepts only valid configuration fields, round trips K3
   assert.deepEqual(restoreInstallShare(hash), { mode: 'k3s', options: settings });
   assert.deepEqual(restoreInstallShare(hash.replace('&helm=none', '')), { mode: 'k3s', options: settings });
   assert.equal(restoreInstallShare(hash.replace('helm=none', 'helm=v2.1.0')), null);
+  assert.equal(restoreInstallShare(hash.replace('helm=none', 'helm=v3.19.0')), null);
+  assert.throws(() => encodeInstallShare('k3s', { ...settings, helm: 'v3.19.0' }), /SHARE_INVALID/);
+  assert.throws(() => createPlan({ ...settings, helm: 'v3.19.0' }, toolkit), /Invalid Helm release/);
   assert.doesNotMatch(hash, /token/i);
   assert.equal(restoreInstallShare(hash + '&K3S_TOKEN=secret-token'), null);
   assert.equal(restoreInstallShare(hash + '&arch=amd64'), null);
@@ -668,7 +671,7 @@ for (const restore of [false, true, 'missing-helm']) test(`K3s editor is usable 
   get('form').checkValidity = () => true;
   get('form').querySelectorAll = () => Object.values(fields);
   const copied = [];
-  const shared = restore ? { ...options, arch: 'amd64', release: 'v1.36.4+k3s2', helm: restore === 'missing-helm' ? 'v3.18.0' : 'v3.19.0', endpoint: '192.168.10.100', dir: '/srv/k3s', snapshots: 'false' } : undefined;
+  const shared = restore ? { ...options, arch: 'amd64', release: 'v1.36.4+k3s2', helm: restore === 'missing-helm' ? 'v4.0.0' : 'v4.1.0', endpoint: '192.168.10.100', dir: '/srv/k3s', snapshots: 'false' } : undefined;
   const globals = {
     window: { location: { origin: 'https://example.com', pathname: '/', search: '' } },
     navigator: { clipboard: { async writeText(url) { copied.push(url); } } },
@@ -713,12 +716,13 @@ for (const restore of [false, true, 'missing-helm']) test(`K3s editor is usable 
   ui.setLanguage(true);
   assert.match(fields.release.options[0].textContent, /Try again/);
   let versions = ['bad'];
-  requests.mock.mockImplementation(async url => Response.json({ versions: url.includes('/helm/') ? ['v4.1.0', 'v3.19.0'] : versions }));
+  requests.mock.mockImplementation(async url => Response.json({ versions: url.includes('/helm/') ? ['v4.2.0', 'v4.1.0'] : versions }));
   await reload.listeners.click();
   assert.ok(get('[type=submit]').disabled);
   versions = ['v1.37.3+k3s1', 'v1.36.4+k3s2'];
   await reload.listeners.click();
   assert.equal(fields.release.value, shared?.release || versions[0]);
+  assert.ok(fields.helm.options.every(option => !option.value.startsWith('v3.')));
   if (restore === 'missing-helm') {
     assert.equal(fields.helm.value, '');
     assert.ok(get('[type=submit]').disabled);

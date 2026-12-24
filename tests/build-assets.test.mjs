@@ -9,7 +9,7 @@ const root = new URL('../', import.meta.url);
 test('built page image references resolve to emitted assets, including both download progress icons', async () => {
   execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: root, stdio: 'pipe' });
   const html = await readFile(new URL('dist/index.html', root), 'utf8');
-  assert.doesNotMatch(html, /__CONFIG_[A-Za-z]+__/);
+  assert.doesNotMatch(html, /__CONFIG_[A-Za-z][A-Za-z0-9]*__/);
   const identifiers = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(identifiers).size, identifiers.length, 'page IDs must be unique');
   for (const [, references] of html.matchAll(/aria-labelledby="([^"]+)"/g)) {

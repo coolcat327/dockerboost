@@ -91,8 +91,9 @@
   display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0;
 }
 [data-panel="install"] .k3s-inventory { gap:18px; margin-top:20px; }
+[data-panel="install"] .k3s-inventory > div { align-content:start; }
 [data-panel="install"] .k3s-inventory textarea {
-  width:100%; min-width:0; height:9rem; overflow:auto; padding:12px 14px; resize:vertical;
+  width:100%; min-width:0; height:9rem; min-height:9rem; overflow:auto; padding:12px 14px; resize:vertical;
   border:1px solid var(--control-line); border-radius:10px; background:var(--inset);
   color:var(--ink); font:500 .875rem/1.7 'DM Mono',monospace;
 }

@@ -17,7 +17,7 @@ origin=${1%/} arch=$2 release=$3 helm=$4 version=$5
 [[ $origin == https://* || $origin == http://* ]] || exit 1
 [[ $arch == amd64 || $arch == arm64 ]] || exit 1
 [[ $release =~ ^v1\.[0-9]{1,3}\.[0-9]{1,3}\+k3s[0-9]{1,3}$ ]] || exit 1
-[[ $helm == none || $helm =~ ^v[34]\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || exit 1
+[[ $helm == none || $helm =~ ^v4\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || exit 1
 [[ $version =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1
 for cmd in curl jq tar sha256sum openssl awk grep; do command -v "$cmd" >/dev/null || { echo "Missing dependency: $cmd" >&2; exit 1; }; done
 name="k3s-offline-$release-$arch"

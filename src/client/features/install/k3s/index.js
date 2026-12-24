@@ -13,7 +13,7 @@ const labels = {
   base: ['基础配置', 'Basic settings'], inventory: ['节点分组', 'Node groups'],
   cluster: ['集群配置', 'Cluster settings'],
   arch: ['CPU 架构', 'CPU architecture'], release: ['K3s 版本', 'K3s release'],
-  helm: ['Helm 版本', 'Helm release'], noHelm: ['不安装', 'Do not install'],
+  helm: ['Helm 4 版本', 'Helm 4 release'], noHelm: ['不安装', 'Do not install'],
   helmLoading: ['正在加载 Helm 版本…', 'Loading Helm versions…'],
   helmError: ['Helm 版本加载失败，可重试或选择不安装。', 'Could not load Helm versions. Retry or choose not to install.'],
   helmUnavailable: ['分享的 Helm 版本已不可用，请重新选择。', 'Shared Helm release unavailable. Choose another option.'],

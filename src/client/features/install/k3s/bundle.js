@@ -41,7 +41,7 @@ export function terminalConfiguration(toolkit, options) {
 }
 
 export const validRelease = value => typeof value === 'string' && /^v1\.\d+\.\d+\+k3s\d+$/.test(value);
-export const validHelmRelease = value => typeof value === 'string' && /^v[34]\.\d{1,3}\.\d{1,3}$/.test(value);
+export const validHelmRelease = value => typeof value === 'string' && /^v4\.\d{1,3}\.\d{1,3}$/.test(value);
 
 export function bundlePlan(options) {
   const { arch, release, helm = 'none' } = options;

@@ -12,8 +12,8 @@
 | `/api/install/asset` | `arch`、`docker`、`compose`、`kind` | 流式返回官方二进制；`kind` 为 `docker` 或 `compose`；缓存 1 天 |
 | `/api/install/k3s/catalog` | 无 | JSON `{ versions: string[] }`，官方 stable 在首位，包含 latest 和从 stable 往前最多三个次版本范围内的正式通道，去重，缓存 5 分钟 |
 | `/api/install/k3s/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，版本如 `v1.34.1%2Bk3s1`（加号需编码），按版本流式返回 `binary`、`images`、`checksums` 或 `installer`，缓存 1 天 |
-| `/api/install/k3s/helm/catalog` | 无 | JSON `{ versions: string[] }`，合并维护的正式历史版本与 `get.helm.sh` 的 Helm 3/4 最新版标记，去重并将各主版本的最新已知版本置顶；上游查询失败时返回仍可用的历史版本，缓存 5 分钟 |
-| `/api/install/k3s/helm/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，Helm 3/4 正式版本如 `v4.1.0`，从 `get.helm.sh` 流式返回 `archive`（Linux tar.gz）或 `checksums`（SHA-256 清单），缓存 1 天 |
+| `/api/install/k3s/helm/catalog` | 无 | JSON `{ versions: string[] }`，合并维护的Helm 4 正式历史版本与 `get.helm.sh` 的 Helm 4 最新版标记，去重并按版本降序排列；上游查询失败时返回仍可用的历史版本，缓存 5 分钟 |
+| `/api/install/k3s/helm/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，Helm 4 正式版本如 `v4.1.0`，从 `get.helm.sh` 流式返回 `archive`（Linux tar.gz）或 `checksums`（SHA-256 清单），缓存 1 天 |
 
 Docker 接口的 `arch` 默认 `x86_64`，支持 `x86_64`、`aarch64`、`armhf`、`ppc64le`、`s390x`。除 catalog 外，`docker` 和 `compose` 必填，格式为 `主版本.次版本.补丁版本`。脚本与配置模板通过版本化静态资源发布。
 

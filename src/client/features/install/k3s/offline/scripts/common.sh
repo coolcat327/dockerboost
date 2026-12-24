@@ -44,7 +44,7 @@ load_cluster() {
     value=${line#*=}
     case $key in
       K3S_TOKEN) (( ${#value} >= 16 && ${#value} <= 512 )) && [[ $value =~ ^[A-Za-z0-9._:+/@=-]+$ ]] || die "K3S_TOKEN 需 16 至 512 个有效字符" ;;
-      HELM_VERSION) [[ $value == none || $value =~ ^v[34]\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "HELM_VERSION 无效" ;;
+      HELM_VERSION) [[ $value == none || $value =~ ^v4\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "HELM_VERSION 无效" ;;
       K3S_ENDPOINT) [[ -z $value ]] || ipv4 "$value" || die "接入地址必须是 IPv4" ;;
       K3S_DATA_DIR) [[ $value =~ ^(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$ ]] || die "无效的数据目录" ;;
       CERT_DAYS|SNAPSHOT_RETENTION) [[ $value =~ ^[1-9][0-9]{0,4}$ ]] || die "$key 必须为 1 至 99999" ;;
@@ -99,7 +99,7 @@ bundle_layout() {
   if [[ -e release/HELM_VERSION || -L release/HELM_VERSION ]]; then
     [[ -s release/HELM_VERSION && ! -L release/HELM_VERSION ]] || die "无效文件：release/HELM_VERSION"
     HELM_RELEASE=$(<release/HELM_VERSION)
-    [[ $HELM_RELEASE =~ ^v[34]\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "包内 Helm 版本无效"
+    [[ $HELM_RELEASE =~ ^v4\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "包内 Helm 版本无效"
     HELM_ARCHIVE="release/helm-$HELM_RELEASE-linux-$ARCH.tar.gz"
     FILES+=(release/HELM_VERSION "$HELM_ARCHIVE" "$HELM_ARCHIVE.sha256sum")
   fi
