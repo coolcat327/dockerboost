@@ -9,11 +9,11 @@
 | 路径 | 参数 | 返回与用途 |
 | --- | --- | --- |
 | `/api/install/catalog` | `arch` | JSON `{ docker: string[], compose: string }`：Docker 版本列表和匹配架构的 Compose 最新正式版；缓存 5 分钟 |
-| `/api/install/asset` | `arch`、`docker`、`compose`、`kind` | 流式返回官方二进制；`kind` 为 `docker` 或 `compose`；缓存 1 天 |
+| `/api/install/asset` | `arch`、`docker`、`compose`、`kind` | 流式返回官方二进制，支持 `Range` / `Content-Range` / `206` 断点续传透传；`kind` 为 `docker` 或 `compose`；200 缓存 1 天，206/416 为 `no-store` |
 | `/api/install/k3s/catalog` | 无 | JSON `{ versions: string[] }`，官方 stable 在首位，包含 latest 和从 stable 往前最多三个次版本范围内的正式通道，去重，缓存 5 分钟 |
-| `/api/install/k3s/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，版本如 `v1.34.1%2Bk3s1`（加号需编码），按版本流式返回 `binary`、`images`、`checksums` 或 `installer`，缓存 1 天 |
+| `/api/install/k3s/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，版本如 `v1.34.1%2Bk3s1`（加号需编码），按版本流式返回 `binary`、`images`、`checksums` 或 `installer`，支持 `Range` 透传；200 缓存 1 天，206/416 为 `no-store` |
 | `/api/install/k3s/helm/catalog` | 无 | JSON `{ versions: string[] }`，合并维护的Helm 4 正式历史版本与 `get.helm.sh` 的 Helm 4 最新版标记，去重并按版本降序排列；上游查询失败时返回仍可用的历史版本，缓存 5 分钟 |
-| `/api/install/k3s/helm/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，Helm 4 正式版本如 `v4.1.0`，从 `get.helm.sh` 流式返回 `archive`（Linux tar.gz）或 `checksums`（SHA-256 清单），缓存 1 天 |
+| `/api/install/k3s/helm/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，Helm 4 正式版本如 `v4.1.0`，从 `get.helm.sh` 流式返回 `archive`（Linux tar.gz）或 `checksums`（SHA-256 清单），支持 `Range` 透传；200 缓存 1 天，206/416 为 `no-store` |
 
 Docker 接口的 `arch` 默认 `x86_64`，支持 `x86_64`、`aarch64`、`armhf`、`ppc64le`、`s390x`。除 catalog 外，`docker` 和 `compose` 必填，格式为 `主版本.次版本.补丁版本`。脚本与配置模板通过版本化静态资源发布。
 
@@ -38,7 +38,7 @@ Docker 接口的 `arch` 默认 `x86_64`，支持 `x86_64`、`aarch64`、`armhf`�
 
 单架构清单的配置读取失败时，`/api/platforms` 返回原始清单，让客户端按需重试配置读取；请求取消仍会终止上游读取。
 
-Registry 只读请求返回成功的 sha256 blob（200 或 206）时，浏览器缓存策略为 `private, max-age=86400`；上游明确设置 `no-store` 或 `no-cache` 时不覆盖。其他 Registry 响应沿用上游缓存策略。
+Registry 只读请求返回成功的完整 sha256 blob（200）时，浏览器缓存策略为 `private, max-age=86400`；上游明确设置 `no-store` 或 `no-cache` 时不覆盖。局部范围响应（206）设置为 `no-store`，避免浏览器 HTTP 缓存与断点续传偏移冲突。其他 Registry 响应沿用上游缓存策略。
 
 分享链接如 `/#download?image=nginx&source=auto&platform=linux/amd64`，参数存于 URL 片段，不保存到服务端。`/v2/*` 按 Registry 请求方法透传，不受 API 的 GET 限制；不绕过上游鉴权。
 

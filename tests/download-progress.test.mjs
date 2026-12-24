@@ -180,3 +180,22 @@ test('retry preserves measured progress while waiting and total elapsed time acr
   f.view.complete({ filename: 'image.tar', size: 100 });
   assert.match(f.metrics.textContent, /3.0秒/);
 });
+
+test('in-flight layer resume keeps progress value and announces resuming status immediately', () => {
+  const f = fixture();
+  f.view.start('image.tar');
+  f.view.update({ phase: 'download', completed: 2048, total: 4096 });
+  assert.equal(f.fill.attributes.value, '50');
+  f.advance(10); // within 100ms throttle window, but retryingLayers toggle must render immediately
+  f.view.update({ phase: 'download', completed: 2048, total: 4096, retryingLayers: 1 });
+  assert.equal(f.fill.attributes.value, '50');
+  assert.match(f.status.textContent, /50% · 正在断点续传…/);
+  assert.match(f.metrics.textContent, /正在断点续传…/);
+  f.view.setLanguage('en');
+  assert.match(f.status.textContent, /50% · Resuming…/);
+  assert.match(f.metrics.textContent, /Resuming…/);
+  f.advance(10);
+  f.view.update({ phase: 'download', completed: 3072, total: 4096, retryingLayers: 0 });
+  assert.equal(f.fill.attributes.value, '75');
+  assert.doesNotMatch(f.status.textContent, /Resuming/);
+});

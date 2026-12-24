@@ -5,13 +5,13 @@ const translations = {
     preparing: '正在准备下载…', resolve: '正在解析镜像…', download: '正在下载',
     export: '正在本地打包…', handoff: '正在交给浏览器保存…', done: '已保存',
     cancelled: '已停止下载', error: '下载失败', speed: '速度', measuring: '正在计算速度…',
-    elapsed: '总耗时', label: '下载进度', unknown: '总大小未知', retry: '等待重试'
+    elapsed: '总耗时', label: '下载进度', unknown: '总大小未知', retry: '等待重试', resuming: '正在断点续传…'
   },
   en: {
     preparing: 'Preparing download…', resolve: 'Resolving image…', download: 'Downloading',
     export: 'Packaging locally…', handoff: 'Handing off to browser…', done: 'Saved',
     cancelled: 'Download stopped', error: 'Download failed', speed: 'Speed', measuring: 'Measuring speed…',
-    elapsed: 'Total time', label: 'Download progress', unknown: 'Total size unknown', retry: 'Retrying in'
+    elapsed: 'Total time', label: 'Download progress', unknown: 'Total size unknown', retry: 'Retrying in', resuming: 'Resuming…'
   }
 };
 const activePhases = new Set(['preparing', 'resolve', 'download', 'export', 'handoff']);
@@ -36,6 +36,7 @@ export function createDownloadProgress({ row, status, detail, metrics, track, fi
     row.dataset.phase = phase;
     let heading = phase === 'info' ? state.message : (text[phase] || '');
     if (phase === 'download' && known) heading += ` · ${percent}%`;
+    if (phase === 'download' && state.retryingLayers > 0) heading += ` · ${text.resuming}`;
     // Do not repeatedly announce an unchanged percentage for every chunk.
     if (status.textContent !== heading) status.textContent = heading;
     status.hidden = compact && ['download', 'done', 'error', 'retry'].includes(phase);
@@ -49,8 +50,9 @@ export function createDownloadProgress({ row, status, detail, metrics, track, fi
     let summary = '';
     if (phase === 'download') {
       const amount = known ? `${formatImageSize(completed)} / ${formatImageSize(total)}` : `${formatImageSize(completed)} · ${text.unknown}`;
-      summary = `${amount} · ${state.speed ? `${text.speed}: ${state.speed}` : text.measuring}`;
-      if (compact) summary = `${known ? `${percent}% · ` : ''}${amount} · ${state.speed || text.measuring}`;
+      const rateText = state.retryingLayers > 0 ? text.resuming : (state.speed ? `${text.speed}: ${state.speed}` : text.measuring);
+      summary = `${amount} · ${rateText}`;
+      if (compact) summary = `${known ? `${percent}% · ` : ''}${amount} · ${state.retryingLayers > 0 ? text.resuming : (state.speed || text.measuring)}`;
     } else if (phase === 'done') {
       summary = `${formatImageSize(state.size)} · ${text.elapsed}: ${formatDuration(state.elapsed, language)}`;
       if (compact) summary = `100% · ${summary}`;
@@ -81,16 +83,16 @@ export function createDownloadProgress({ row, status, detail, metrics, track, fi
       state = { phase: 'preparing', name };
       render();
     },
-    update({ phase, completed = 0, total = 0, name } = {}) {
+    update({ phase, completed = 0, total = 0, name, retryingLayers = 0 } = {}) {
       // Worker "done" means the archive is ready, not that save handoff succeeded.
       if (phase === 'done') phase = 'handoff';
       if (!activePhases.has(phase)) return;
       const previousPhase = state.phase;
-      const metadataChanged = (name !== undefined && name !== state.name) || total !== state.total;
+      const metadataChanged = (name !== undefined && name !== state.name) || total !== state.total || (retryingLayers > 0) !== ((state.retryingLayers || 0) > 0);
       if (phase === 'download' && previousPhase !== 'download') rate(0);
       const speed = phase === 'download' ? rate(completed) : '';
       if (phase === 'download') lastDownload = { completed, total };
-      state = { ...state, phase, completed: Math.max(0, completed), total, name: name ?? state.name,
+      state = { ...state, phase, completed: Math.max(0, completed), total, retryingLayers, name: name ?? state.name,
         speed: speed || (previousPhase === phase ? state.speed : '') };
       const now = clock();
       if (phase === 'download' && previousPhase === phase && !metadataChanged && (!total || completed < total) && now - lastRender < 100) return;

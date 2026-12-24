@@ -19,6 +19,21 @@ fi
 origin=${1%/}; shift
 case "$origin" in https://*|http://*) ;; *) echo 'Invalid origin' >&2; exit 1;; esac
 for cmd in curl jq tar; do command -v "$cmd" >/dev/null || { echo "Missing dependency: $cmd" >&2; exit 1; }; done
+sha256_tool=''
+if command -v sha256sum >/dev/null 2>&1; then sha256_tool=sha256sum
+elif command -v shasum >/dev/null 2>&1; then sha256_tool=shasum
+elif command -v openssl >/dev/null 2>&1; then sha256_tool=openssl
+fi
+verify_sha256() {
+  file_path=$1 expected_hash=$2 actual_hash=''
+  case "$sha256_tool" in
+    sha256sum) actual_hash=$(sha256sum "$file_path" 2>/dev/null | awk '{print $1}') ;;
+    shasum) actual_hash=$(shasum -a 256 "$file_path" 2>/dev/null | awk '{print $1}') ;;
+    openssl) actual_hash=$(openssl dgst -sha256 "$file_path" 2>/dev/null | awk '{print $NF}') ;;
+    *) return 0 ;;
+  esac
+  [ "$actual_hash" = "$expected_hash" ]
+}
 script_dir=$(dirname -- "$script_path")
 queue=$(mktemp -d "$script_dir/.dockerboost-queue.XXXXXX")
 jobs=0
@@ -104,41 +119,91 @@ download_image() {
   printf 'downloading\n' > "$job_dir/phase"
   download_blob() {
     digest=$1 size=$2 path=$3
+    part="$path.part"
+    expected_hex=${digest#sha256:}
     child=''
     stop_blob() {
       if [ -n "$child" ]; then kill "$child" 2>/dev/null || :; wait "$child" 2>/dev/null || :; fi
     }
     trap stop_blob 0
     trap 'exit 1' HUP INT TERM
-    attempt=0 delay=1
+    attempt=0 delay=1 allow_resume=1 auto_fallback=0 auto_disabled=0
     while :; do
-      rm -f -- "$job_dir/errors/${digest#sha256:}.retry"
-      rm -f -- "$path"
-      curl -fsSL --connect-timeout 30 --get --data-urlencode "source=$resolved" -o "$path" "$origin/v2/$repository/blobs/$digest" 2> "$path.error" &
-      child=$!
-      if wait "$child"; then
-        child=''
-        error_reason='Incomplete blob download'
-        if [ -f "$path" ] && [ "$(wc -c < "$path")" -eq "$size" ]; then rm -f -- "$path.error"; : > "$job_dir/completed/${digest#sha256:}"; return 0; fi
-      else
-        child=''
-        error_reason='Download failed'
+      rm -f -- "$job_dir/errors/${expected_hex}.retry"
+      existing=0
+      if [ -f "$part" ]; then
+        existing=$(wc -c < "$part" 2>/dev/null || printf 0)
+        existing=$(printf '%s' "$existing" | tr -d '[:space:]')
+        case "$existing" in ''|*[!0-9]*) existing=0;; esac
       fi
-      rm -f -- "$path"
-      if [ "$attempt" -ge 3 ]; then
+      if [ "$existing" -gt "$size" ]; then
+        rm -f -- "$part"
+        existing=0
+      fi
+      req_source=$resolved
+      if [ "$auto_fallback" -eq 1 ] && [ "$auto_disabled" -eq 0 ] && [ "$resolved" != auto ]; then req_source=auto; fi
+      curl_status=0
+      if [ "$existing" -eq "$size" ] && [ "$size" -gt 0 ]; then
+        :
+      elif [ "$allow_resume" -eq 1 ] && [ "$existing" -gt 0 ] && [ "$existing" -lt "$size" ]; then
+        curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 30 -C - --get --data-urlencode "source=$req_source" -o "$part" "$origin/v2/$repository/blobs/$digest" 2> "$path.error" &
+        child=$!
+        wait "$child" || curl_status=$?
+        child=''
+      else
+        rm -f -- "$part"
+        curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 30 --get --data-urlencode "source=$req_source" -o "$part" "$origin/v2/$repository/blobs/$digest" 2> "$path.error" &
+        child=$!
+        wait "$child" || curl_status=$?
+        child=''
+      fi
+      if [ "$curl_status" -eq 0 ]; then
+        actual_bytes=0
+        if [ -f "$part" ]; then
+          actual_bytes=$(wc -c < "$part" 2>/dev/null || printf 0)
+          actual_bytes=$(printf '%s' "$actual_bytes" | tr -d '[:space:]')
+          case "$actual_bytes" in ''|*[!0-9]*) actual_bytes=0;; esac
+        fi
+        if [ "$actual_bytes" -eq "$size" ]; then
+          if verify_sha256 "$part" "$expected_hex"; then
+            mv -- "$part" "$path"
+            rm -f -- "$path.error"
+            : > "$job_dir/completed/${expected_hex}"
+            return 0
+          fi
+          rm -f -- "$part"
+          error_reason='Blob digest mismatch'
+        else
+          if [ "$actual_bytes" -gt "$size" ]; then rm -f -- "$part"; fi
+          error_reason='Incomplete blob download'
+        fi
+      else
+        error_reason='Download failed'
+        if [ "$curl_status" -eq 33 ]; then
+          allow_resume=0
+          rm -f -- "$part"
+        elif [ "$curl_status" -eq 22 ] && grep -q '416' "$path.error" 2>/dev/null; then
+          rm -f -- "$part"
+        elif [ "$req_source" = auto ] && [ "$resolved" != auto ] && [ "$curl_status" -eq 22 ] && grep -q '404' "$path.error" 2>/dev/null; then
+          auto_disabled=1
+        fi
+      fi
+      if [ "$attempt" -ge 5 ]; then
+        rm -f -- "$part" "$path"
         if [ -s "$path.error" ]; then detail=$(tail -n 1 "$path.error"); else detail=$error_reason; fi
-        printf '%s: %s\n' "$digest" "$detail" > "$job_dir/errors/${digest#sha256:}"
-        printf 'Failed: %s · %.19s (4 attempts): %s\n' "$image" "$digest" "$detail" >&2
+        printf '%s: %s\n' "$digest" "$detail" > "$job_dir/errors/${expected_hex}"
+        printf 'Failed: %s · %.19s (6 attempts): %s\n' "$image" "$digest" "$detail" >&2
         return 1
       fi
+      if [ "$attempt" -ge 1 ] && [ "$resolved" != auto ] && [ "$auto_disabled" -eq 0 ]; then auto_fallback=1; fi
       attempt=$((attempt + 1))
-      printf '%s\n' "$attempt" > "$job_dir/errors/${digest#sha256:}.retry"
-      printf 'Retrying %s · %.19s (%s/3) in %ss\n' "$image" "$digest" "$attempt" "$delay" >&2
+      printf '%s\n' "$attempt" > "$job_dir/errors/${expected_hex}.retry"
+      printf 'Retrying %s · %.19s (%s/5) in %ss\n' "$image" "$digest" "$attempt" "$delay" >&2
       sleep "$delay" &
       child=$!
       wait "$child"
       child=''
-      delay=$((delay * 2))
+      if [ "$delay" -lt 8 ]; then delay=$((delay * 2)); fi
     done
   }
   count=0
@@ -269,6 +334,9 @@ monitor() {
                 path="$work/blobs/sha256/${digest#sha256:}"
                 if [ -f "$path" ]; then
                   bytes=$(wc -c < "$path" 2>/dev/null) || bytes=0
+                  current=$((current + bytes))
+                elif [ -f "$path.part" ]; then
+                  bytes=$(wc -c < "$path.part" 2>/dev/null) || bytes=0
                   current=$((current + bytes))
                 fi
               done < "$work/blobs.list"

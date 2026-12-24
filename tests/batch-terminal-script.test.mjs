@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { batchCommands } from '../src/client/features/download/terminal-commands.js';
 import { archiveFilename } from '../src/common/archive-filename.js';
+
+const ABC_DIGEST = `sha256:${createHash('sha256').update('abc').digest('hex')}`;
 
 test('terminal archives use a valid tag for tagged digest references', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dockerboost-digest-tag-'));
@@ -16,7 +19,7 @@ test('terminal archives use a valid tag for tagged digest references', async () 
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
-if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:process.env.IMAGE,repository:'library/nginx',source:'auto',config:{digest:'sha256:'+'a'.repeat(64),size:3},layers:[]}));
+if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:process.env.IMAGE,repository:'library/nginx',source:'auto',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else fs.writeFileSync(out, 'abc');
 `, { mode: 0o755 });
     for (const [image, expected] of [[`nginx:stable@${digest}`, ['nginx:stable']], [`nginx@${digest}`, []]]) {
@@ -62,7 +65,7 @@ test('long image names save with the plan filename and with an older plan fallba
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
-if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:process.env.IMAGE,repository:'library/nginx',source:'auto',platform:'linux/amd64',...(process.env.FILENAME ? {filename:process.env.FILENAME} : {}),config:{digest:'sha256:'+'a'.repeat(64),size:3},layers:[]}));
+if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:process.env.IMAGE,repository:'library/nginx',source:'auto',platform:'linux/amd64',...(process.env.FILENAME ? {filename:process.env.FILENAME} : {}),config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else fs.writeFileSync(out, 'abc');
 `, { mode: 0o755 });
     for (const name of [filename, '']) {
@@ -89,7 +92,7 @@ const fs = require('node:fs');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
 fs.appendFileSync(process.env.LOG, JSON.stringify(a) + '\\n');
 if (url.endsWith('/download-images.sh')) fs.copyFileSync(process.env.HELPER, out);
-else if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',config:{digest:'sha256:'+ 'a'.repeat(64),size:3},layers:[]}));
+else if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else fs.writeFileSync(out, 'abc');
 `, { mode: 0o755 });
     const result = spawnSync('sh', ['-c', batchCommands([{ image: 'nginx:latest', platform: 'linux/arm64', source: 'auto' }], 'https://example.com')], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, LOG: join(dir, 'log'), HELPER: resolve('public/download-images.sh') } });
@@ -114,16 +117,18 @@ for (const fail of [false, true]) {
       await writeFile(helper, await readFile(resolve('public/download-images.sh')));
       await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
+const items = Array.from({length: 12}, (_, i) => { const data = 'blob-' + String(i).padStart(2, '0'); return { digest: 'sha256:' + crypto.createHash('sha256').update(data).digest('hex'), size: data.length, data }; }).sort((x, y) => x.digest.localeCompare(y.digest));
 if (url.endsWith('/api/download-plan')) {
-  const blobs = Array.from({length: 12}, (_, i) => ({digest:'sha256:' + i.toString(16).padStart(64,'0'),size:3}));
-  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:blobs[0],layers:blobs.slice(1)}));
+  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:items[0].digest,size:items[0].size},layers:items.slice(1).map(({digest,size})=>({digest,size}))}));
 } else {
   fs.appendFileSync(process.env.LOG, 'start ' + Date.now() + '\\n');
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
   fs.appendFileSync(process.env.LOG, 'end ' + Date.now() + '\\n');
-  if (process.env.FAIL && url.endsWith('0'.repeat(64))) process.exit(22);
-  fs.writeFileSync(out, 'abc');
+  if (process.env.FAIL && url.endsWith(items[0].digest)) process.exit(22);
+  const found = items.find(item => url.endsWith(item.digest));
+  fs.writeFileSync(out, found.data);
 }
 `, { mode: 0o755 });
       const result = spawnSync('sh', [helper, 'https://example.com', 'nginx:latest', 'linux/amd64', 'auto'], {
@@ -134,7 +139,7 @@ if (url.endsWith('/api/download-plan')) {
       let active = 0, peak = 0, starts = 0;
       for (const [event] of events) { active += event === 'start' ? 1 : -1; if (event === 'start') starts++; peak = Math.max(peak, active); }
       assert.ok(peak > 1 && peak <= 3, `peak concurrency: ${peak}`);
-      assert.equal(starts, fail ? 6 : 12);
+      assert.equal(starts, fail ? 8 : 12);
       const files = await readdir(dir);
       assert.equal(files.includes('nginx_latest_linux_amd64.tar'), !fail);
       assert.ok(!files.some(name => name.startsWith('.dockerboost-download.')));
@@ -153,20 +158,22 @@ test(`four image workers limit blobs and continue independent images (${fail ? '
     await writeFile(helper, await readFile(resolve('public/download-images.sh')));
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const items = Array.from({length: 5}, (_, i) => { const data = 'w-' + i; return { digest: 'sha256:' + crypto.createHash('sha256').update(data).digest('hex'), size: data.length, data }; });
 if (url.endsWith('/api/download-plan')) {
   const image = a.find(x => x.startsWith('image=')).slice(6);
   fs.appendFileSync(process.env.LOG, 'plan ' + image + ' ' + Date.now() + '\\n');
-  const blobs = Array.from({length: 5}, (_, i) => ({digest:'sha256:' + i.toString(16).padStart(64,'0'),size:3}));
-  fs.writeFileSync(out, JSON.stringify({image,repository:image.split(':')[0],source:'auto',config:blobs[0],layers:blobs.slice(1)}));
+  fs.writeFileSync(out, JSON.stringify({image,repository:image.split(':')[0],source:'auto',config:{digest:items[0].digest,size:items[0].size},layers:items.slice(1).map(({digest,size})=>({digest,size}))}));
 } else {
   const image = url.match(/v2\\/([^/]+)\\/blobs/)[1];
   fs.appendFileSync(process.env.LOG, 'start ' + image + ' ' + Date.now() + '\\n');
   sleep(350);
   fs.appendFileSync(process.env.LOG, 'end ' + image + ' ' + Date.now() + '\\n');
-  if (process.env.FAIL && image === 'image0' && url.endsWith('0'.repeat(64))) process.exit(22);
-  fs.writeFileSync(out, 'abc');
+  if (process.env.FAIL && image === 'image0' && url.endsWith(items[0].digest)) process.exit(22);
+  const found = items.find(item => url.endsWith(item.digest));
+  fs.writeFileSync(out, found.data);
 }
 `, { mode: 0o755 });
     const args = ['https://example.com'];
@@ -193,7 +200,7 @@ if (url.endsWith('/api/download-plan')) {
     if (fail) {
       assert.match(result.stdout, /\| image0:latest\s+\| failed\s+\| linux\/amd64\s+\|\s+[\d.]+ M\s+\|/);
       assert.match(result.stdout, /Unable to download or verify image blobs after retries/);
-      assert.match(result.stdout, /sha256:0{64}/);
+      assert.match(result.stdout, new RegExp(`sha256:${createHash('sha256').update('w-0').digest('hex')}`));
     }
     for (let i = 0; i < 7; i++) assert.equal((await readdir(dir)).includes(`image${i}_latest_linux_amd64.tar`), !(fail && i === 0));
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -212,19 +219,20 @@ for (const exhausted of [false, true]) {
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:'sha256:'+'a'.repeat(64),size:3},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 } else {
   if (args.includes('--retry')) process.exit(90);
   const count = fs.existsSync(process.env.COUNTER) ? Number(fs.readFileSync(process.env.COUNTER)) + 1 : 1;
   fs.writeFileSync(process.env.COUNTER, String(count));
   if (count === 1 || process.env.EXHAUSTED) process.exit(22);
-  fs.writeFileSync(out, count < 4 ? 'ab' : 'abc');
+  if (args.includes('-C')) fs.appendFileSync(out, count < 6 ? '' : 'c');
+  else fs.writeFileSync(out, count < 6 ? 'ab' : 'abc');
 }
 `, { mode: 0o755 });
       const result = spawnSync('sh', [helper, 'https://example.com', 'nginx:latest', 'linux/amd64', 'auto'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, COUNTER: join(dir, 'counter'), DELAYS: join(dir, 'delays'), EXHAUSTED: exhausted ? '1' : '' } });
       assert.equal(result.status, exhausted ? 1 : 0, result.stderr);
-      assert.equal(await readFile(join(dir, 'counter'), 'utf8'), '4');
-      assert.equal(await readFile(join(dir, 'delays'), 'utf8'), '1\n2\n4\n');
+      assert.equal(await readFile(join(dir, 'counter'), 'utf8'), '6');
+      assert.equal(await readFile(join(dir, 'delays'), 'utf8'), '1\n2\n4\n8\n8\n');
       const files = await readdir(dir);
       assert.equal(files.includes('nginx_latest_linux_amd64.tar'), !exhausted);
       assert.ok(!files.some(name => name.startsWith('.dockerboost-download.')));
@@ -273,7 +281,7 @@ test('concurrent requests resolving to one platform never overwrite the archive'
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
-if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',config:{digest:'sha256:'+'a'.repeat(64),size:3},layers:[]}));
+if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); fs.writeFileSync(out, 'abc'); }
 `, { mode: 0o755 });
     const result = spawnSync('sh', [helper, 'https://example.com', 'nginx:latest', 'linux/arm64', 'auto', 'nginx:latest', 'linux/arm64/v8', 'auto'], {
@@ -285,5 +293,70 @@ else { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); fs.wri
     assert.equal(spawnSync('tar', ['-tf', join(dir, archives[0])]).status, 0);
     assert.match(result.stdout, /Succeeded \(1\)  Failed \(1\)/);
     assert.match(result.stdout, /Output already exists:/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('download-images.sh resumes truncated blobs with curl -C -, falls back on exit 33, verifies SHA-256, and falls back to auto source', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dockerboost-resume-sh-'));
+  try {
+    await mkdir(join(dir, 'bin'));
+    await writeFile(join(dir, 'bin/sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const fullPayload = '0123456789abcdefghij';
+    const fullDigest = `sha256:${createHash('sha256').update(fullPayload).digest('hex')}`;
+
+    // 1. Mid-stream cut -> resume with -C - -> SHA-256 passes
+    const helper1 = join(dir, 'download1.sh');
+    await writeFile(helper1, await readFile(resolve('public/download-images.sh')));
+    await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
+if (url.endsWith('/api/download-plan')) {
+  fs.writeFileSync(out, JSON.stringify({image:'app:resume',repository:'library/app',source:'mirror-gcr',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  process.exit(0);
+}
+fs.appendFileSync(process.env.LOG, JSON.stringify({ resume: args.includes('-C'), source: args.find(x => x.startsWith('source=')) }) + '\\n');
+const count = fs.existsSync(process.env.COUNTER) ? Number(fs.readFileSync(process.env.COUNTER)) + 1 : 1;
+fs.writeFileSync(process.env.COUNTER, String(count));
+if (count === 1) {
+  fs.writeFileSync(out, '${fullPayload.slice(0, 7)}');
+  process.exit(18); // CURLE_PARTIAL_FILE
+}
+if (!args.includes('-C')) process.exit(99);
+fs.appendFileSync(out, '${fullPayload.slice(7)}');
+`, { mode: 0o755 });
+    const res1 = spawnSync('sh', [helper1, 'https://example.com', 'app:resume', 'linux/amd64', 'mirror-gcr'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, COUNTER: join(dir, 'c1'), LOG: join(dir, 'l1') }
+    });
+    assert.equal(res1.status, 0, res1.stderr);
+    const log1 = (await readFile(join(dir, 'l1'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(log1.map(x => x.resume), [false, true]);
+    const extracted1 = spawnSync('tar', ['-xOf', join(dir, 'app_resume_linux_amd64.tar'), `blobs/sha256/${fullDigest.slice(7)}`], { encoding: 'utf8' });
+    assert.equal(extracted1.stdout, fullPayload);
+
+    // 2. Exit 33 (server does not support Range) disables -C - and recovers cleanly, and after 2 failures fixed source falls back to auto
+    const helper2 = join(dir, 'download2.sh');
+    await writeFile(helper2, await readFile(resolve('public/download-images.sh')));
+    await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
+if (url.endsWith('/api/download-plan')) {
+  fs.writeFileSync(out, JSON.stringify({image:'app:fallback',repository:'library/app',source:'mirror-gcr',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  process.exit(0);
+}
+fs.appendFileSync(process.env.LOG, JSON.stringify({ resume: args.includes('-C'), source: args.find(x => x.startsWith('source=')) }) + '\\n');
+const count = fs.existsSync(process.env.COUNTER) ? Number(fs.readFileSync(process.env.COUNTER)) + 1 : 1;
+fs.writeFileSync(process.env.COUNTER, String(count));
+if (count === 1) { fs.writeFileSync(out, '${fullPayload.slice(0, 5)}'); process.exit(18); }
+if (count === 2) { process.exit(33); } // Range not supported
+if (count === 3) { fs.writeFileSync(out, '${'X'.repeat(fullPayload.length)}'); process.exit(0); } // SHA-256 mismatch
+fs.writeFileSync(out, '${fullPayload}');
+`, { mode: 0o755 });
+    const res2 = spawnSync('sh', [helper2, 'https://example.com', 'app:fallback', 'linux/amd64', 'mirror-gcr'], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, COUNTER: join(dir, 'c2'), LOG: join(dir, 'l2') }
+    });
+    assert.equal(res2.status, 0, res2.stderr);
+    const log2 = (await readFile(join(dir, 'l2'), 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(log2.map(x => x.resume), [false, true, false, false]);
+    assert.deepEqual(log2.map(x => x.source), ['source=mirror-gcr', 'source=mirror-gcr', 'source=auto', 'source=auto']);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

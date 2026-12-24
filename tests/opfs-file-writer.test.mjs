@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeOpfsFile, writeOpfsStream } from '../src/client/common/opfs-file-writer.js';
+import { createHash } from 'node:crypto';
+import { hashOpfsFile, writeOpfsFile, writeOpfsStream } from '../src/client/common/opfs-file-writer.js';
+import { MemoryDirectory } from './helpers/opfs.mjs';
 
 function fixture({ writeError, closeError, abortError } = {}) {
   const events = [];
@@ -81,4 +83,56 @@ test('opening a writable failure still releases the stream reader', async () => 
   await assert.rejects(writeOpfsStream({ async createWritable() { throw new Error('Cannot open'); } }, stream), /Cannot open/);
   assert.equal(cancelled, true);
   assert.equal(stream.locked, false);
+});
+
+test('preservePartial commits received bytes on mid-stream error and supports offset resume + hashing', async () => {
+  const dir = new MemoryDirectory();
+  const handle = await dir.getFileHandle('layer.bin', { create: true });
+  let reads = 0;
+  const brokenStream = new ReadableStream({
+    pull(controller) {
+      if (reads++ === 0) controller.enqueue(new Uint8Array([104, 101, 108])); // "hel"
+      else controller.error(new Error('connection reset'));
+    }
+  });
+  let thrown;
+  try {
+    await writeOpfsStream(handle, brokenStream, { preservePartial: true });
+  } catch (error) {
+    thrown = error;
+  }
+  assert.match(thrown?.message || '', /connection reset/);
+  assert.equal(thrown.received, 3);
+  assert.equal(await (await handle.getFile()).text(), 'hel');
+
+  const tailStream = new Blob(['lo world']).stream();
+  const total = await writeOpfsStream(handle, tailStream, { offset: 3, preservePartial: true });
+  assert.equal(total, 11);
+  assert.equal(await (await handle.getFile()).text(), 'hello world');
+
+  const { hex, size } = await hashOpfsFile(handle);
+  assert.equal(size, 11);
+  assert.equal(hex, createHash('sha256').update('hello world').digest('hex'));
+});
+
+test('idleTimeoutMs aborts stalled stream reads and preserves already written bytes when requested', async () => {
+  const dir = new MemoryDirectory();
+  const handle = await dir.getFileHandle('stalled.bin', { create: true });
+  let cancelled = false;
+  const stalledStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([97, 98])); // "ab"
+    },
+    cancel() { cancelled = true; }
+  });
+  let thrown;
+  try {
+    await writeOpfsStream(handle, stalledStream, { preservePartial: true, idleTimeoutMs: 40 });
+  } catch (error) {
+    thrown = error;
+  }
+  assert.equal(thrown?.code, 'IDLE_TIMEOUT');
+  assert.equal(thrown?.received, 2);
+  assert.equal(cancelled, true);
+  assert.equal(await (await handle.getFile()).text(), 'ab');
 });

@@ -1,10 +1,11 @@
 import { retryDownload } from '../../common/download-retry.js';
-import { writeOpfsFile, writeOpfsStream } from '../../common/opfs-file-writer.js';
+import { writeOpfsFile } from '../../common/opfs-file-writer.js';
 import { createDownloadTask } from '../../common/browser-download-task.js';
+import { downloadResumableToOpfs } from '../../common/resumable-transfer.js';
 import { Sha256 } from '../../common/sha256.js';
 import { writeArchive } from '../download/archive-format.js';
 
-export async function downloadBundle({ filename, signal, progress, text, plan }) {
+export async function downloadBundle({ filename, signal, progress, text, plan, retryDelays, idleTimeoutMs }) {
   progress.start(filename);
   if (!navigator.storage?.getDirectory) throw new Error(text.unsupported);
   await retryDownload(async attempt => {
@@ -23,7 +24,6 @@ export async function downloadBundle({ filename, signal, progress, text, plan })
       const { files, assets, verify, editable = [], folder = filename.slice(0, -4), modes = {} } = await plan(attemptSignal);
       const encoder = new TextEncoder();
       const entries = Object.entries(files).map(([name, text]) => [name, encoder.encode(text)]);
-      let total = 0;
       const hashes = new Map();
       progress.update({ phase: 'download', completed: 0 });
       // Open all requests to obtain the combined size before reporting progress.
@@ -41,31 +41,50 @@ export async function downloadBundle({ filename, signal, progress, text, plan })
       });
       const expectedSize = () => sizes.every(size => size !== null) ? sizes.reduce((sum, size) => sum + size, 0) : 0;
       let expected = expectedSize();
-      for (const [index, [, name]] of assets.entries()) {
+      const completedByAsset = assets.map(() => 0);
+      let retryingAssets = 0;
+      const totalCompleted = () => completedByAsset.reduce((sum, value) => sum + value, 0);
+
+      for (const [index, [url, name]] of assets.entries()) {
         attemptSignal.throwIfAborted();
-        progress.update({ phase: 'download', name, completed: total, total: expected });
-        const r = responses[index];
+        progress.update({ phase: 'download', name, completed: totalCompleted(), total: expected, retryingLayers: retryingAssets });
         // OPFS file names cannot contain the directory separators used by TAR entries.
         const storageName = name.includes('/') ? `asset-${index}` : name;
-        const fileHandle = await job.getFileHandle(storageName, { create: true });
-        const hash = new Sha256();
-        const received = await writeOpfsStream(fileHandle, r.body, {
+        const { size: received, sha256 } = await downloadResumableToOpfs({
+          getHandle: () => job.getFileHandle(storageName, { create: true }),
+          removeFile: () => job.removeEntry(storageName).catch(() => {}),
+          initialResponse: responses[index],
+          expectedSize: sizes[index],
+          retryDelays,
+          idleTimeoutMs,
           signal: attemptSignal,
-          onChunk(value) {
-            total += value.byteLength; hash.update(value);
-            progress.update({ phase: 'download', name, completed: total, total: expected });
+          errorLabel: `${text.failed}: ${name}`,
+          request: ({ offset, wantResume, signal: reqSignal }) => fetch(url, {
+            signal: reqSignal,
+            headers: wantResume ? { Range: `bytes=${offset}-` } : undefined,
+            cache: wantResume ? 'no-store' : undefined
+          }),
+          onProgress: bytes => {
+            completedByAsset[index] = bytes;
+            progress.update({ phase: 'download', name, completed: totalCompleted(), total: expected, retryingLayers: retryingAssets });
+          },
+          onRetryingChange: delta => {
+            retryingAssets += delta;
+            progress.update({ phase: 'download', name, completed: totalCompleted(), total: expected, retryingLayers: retryingAssets });
           }
         });
 
         // A chunked asset may have no Content-Length (for example the K3s installer).
         // Once read, its actual size contributes to the combined download total.
         sizes[index] = received;
+        completedByAsset[index] = received;
         const updatedExpected = expectedSize();
         if (updatedExpected !== expected) {
           expected = updatedExpected;
-          progress.update({ phase: 'download', name, completed: total, total: expected });
+          progress.update({ phase: 'download', name, completed: totalCompleted(), total: expected, retryingLayers: retryingAssets });
         }
-        hashes.set(name, hash.hex());
+        hashes.set(name, sha256);
+        const fileHandle = await job.getFileHandle(storageName, { create: false });
         entries.push([name, await fileHandle.getFile()]);
       }
       await verify?.(entries, hashes);

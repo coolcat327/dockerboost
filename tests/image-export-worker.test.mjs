@@ -134,3 +134,143 @@ test('worker downloads repeated blobs once and preserves manifest layer referenc
   assert.equal(changedResult.code, 'PLATFORM_CHANGED');
   assert.equal(requests.filter(url => url.includes('/blobs/')).length, 1, 'mismatch stops before downloading layers');
 });
+
+test('worker resumes interrupted layers via HTTP 206 without redownloading completed layers', async t => {
+  const root = new MemoryDirectory();
+  const jobs = await root.getDirectoryHandle('dockerboost-downloads', { create: true });
+  await jobs.getDirectoryHandle('image-resume', { create: true });
+  const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => root } });
+  const oldSelf = globalThis.self;
+  let handler, finish;
+  const events = [];
+  globalThis.self = { addEventListener(_type, callback) { handler = callback; }, postMessage(message) { events.push(message); if ('ok' in message) finish(message); } };
+  t.after(() => { if (storage) Object.defineProperty(navigator, 'storage', storage); else delete navigator.storage; if (oldSelf === undefined) delete globalThis.self; else globalThis.self = oldSelf; });
+  const digest = text => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+  const configText = JSON.stringify({ os: 'linux', architecture: 'amd64' });
+  const stableText = 'stable-layer-content';
+  const flakyText = '0123456789abcdefghij';
+  const config = { digest: digest(configText), size: Buffer.byteLength(configText) };
+  const stable = { digest: digest(stableText), size: Buffer.byteLength(stableText) };
+  const flaky = { digest: digest(flakyText), size: Buffer.byteLength(flakyText) };
+  const manifest = { schemaVersion: 2, mediaType: 'application/vnd.oci.image.manifest.v1+json', config, layers: [stable, flaky] };
+
+  const blobCalls = new Map();
+  const rangeHeaders = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('/manifests/')) return new Response(JSON.stringify(manifest), { headers: { 'Content-Type': 'application/json' } });
+    if (url.includes(config.digest)) return new Response(configText);
+    if (url.includes(stable.digest)) {
+      blobCalls.set('stable', (blobCalls.get('stable') || 0) + 1);
+      return new Response(stableText);
+    }
+    if (url.includes(flaky.digest)) {
+      const attempt = (blobCalls.get('flaky') || 0) + 1;
+      blobCalls.set('flaky', attempt);
+      const range = init?.headers?.Range || init?.headers?.range || null;
+      rangeHeaders.push(range);
+      if (attempt === 1) {
+        let step = 0;
+        return new Response(new ReadableStream({
+          pull(controller) {
+            if (step++ === 0) controller.enqueue(new TextEncoder().encode(flakyText.slice(0, 8)));
+            else controller.error(new Error('network cut'));
+          }
+        }));
+      }
+      assert.equal(range, 'bytes=8-');
+      assert.equal(init?.cache, 'no-store');
+      const tail = flakyText.slice(8);
+      return new Response(tail, {
+        status: 206,
+        headers: { 'Content-Range': `bytes 8-${flakyText.length - 1}/${flakyText.length}` }
+      });
+    }
+    throw new Error(`unexpected url ${url}`);
+  });
+
+  await import(`../src/client/features/download/image-export-worker.js?resume=${Date.now()}`);
+  const done = new Promise(resolve => { finish = resolve; });
+  handler({ data: { repository: 'library/app', reference: 'latest', repoTag: 'app:latest', source: 'mirror-gcr', platform: 'linux/amd64', filename: 'app.tar', version: 'test', sessionId: 'image-resume', retryDelays: [0, 0, 0] } });
+  const outcome = await done;
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(blobCalls.get('stable'), 1, 'completed layer must not be redownloaded');
+  assert.equal(blobCalls.get('flaky'), 2);
+  assert.deepEqual(rangeHeaders, [null, 'bytes=8-']);
+  assert.ok(events.some(event => event.phase === 'download' && event.retryingLayers > 0));
+  assert.ok(events.some(event => event.phase === 'download' && event.resumedLayers === 1));
+  const archive = Buffer.from(await outcome.result.archive.arrayBuffer());
+  const extracted = spawnSync('tar', ['-xOf', '-', `blobs/sha256/${flaky.digest.slice(7)}`], { input: archive });
+  assert.equal(extracted.status, 0);
+  assert.equal(extracted.stdout.toString(), flakyText);
+});
+
+test('worker falls back cleanly on HTTP 200 without Range, corrupted resume digest, idle timeout, and fixed source failures', async t => {
+  const root = new MemoryDirectory();
+  const jobs = await root.getDirectoryHandle('dockerboost-downloads', { create: true });
+  await jobs.getDirectoryHandle('image-fallback', { create: true });
+  const storage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: async () => root } });
+  const oldSelf = globalThis.self;
+  let handler, finish;
+  globalThis.self = { addEventListener(_type, callback) { handler = callback; }, postMessage(message) { if ('ok' in message) finish(message); } };
+  t.after(() => { if (storage) Object.defineProperty(navigator, 'storage', storage); else delete navigator.storage; if (oldSelf === undefined) delete globalThis.self; else globalThis.self = oldSelf; });
+  const digest = text => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+  const configText = JSON.stringify({ os: 'linux', architecture: 'amd64' });
+  const layerText = 'abcdefghijklmnopqrst';
+  const config = { digest: digest(configText), size: Buffer.byteLength(configText) };
+  const layer = { digest: digest(layerText), size: Buffer.byteLength(layerText) };
+  const manifest = { schemaVersion: 2, mediaType: 'application/vnd.oci.image.manifest.v1+json', config, layers: [layer] };
+
+  await import(`../src/client/features/download/image-export-worker.js?fallback=${Date.now()}`);
+
+  // Case 1: upstream ignores Range and returns 200 full body after an idle stall.
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('/manifests/')) return new Response(JSON.stringify(manifest));
+    if (url.includes(config.digest)) return new Response(configText);
+    attempts++;
+    if (attempts === 1) {
+      let sent = false;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          if (!sent) { sent = true; controller.enqueue(new TextEncoder().encode(layerText.slice(0, 5))); }
+          // Stall intentionally to trigger idleTimeoutMs.
+        }
+      }));
+    }
+    assert.equal(init?.headers?.Range, 'bytes=5-');
+    return new Response(layerText, { status: 200 });
+  });
+  let done = new Promise(resolve => { finish = resolve; });
+  handler({ data: { repository: 'library/app', reference: 'latest', repoTag: 'app:latest', source: 'auto', platform: 'linux/amd64', filename: 'app.tar', version: 'test', sessionId: 'image-fallback', retryDelays: [0, 0, 0], idleTimeoutMs: 30 } });
+  let outcome = await done;
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.equal(attempts, 2);
+
+  // Case 2: corrupted resumed bytes trigger full clean retry, and fixed source falls back to auto after 2 failures.
+  const seenSources = [];
+  attempts = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('/manifests/')) return new Response(JSON.stringify(manifest));
+    if (url.includes(config.digest)) return new Response(configText);
+    attempts++;
+    seenSources.push(new URL(url, 'https://example.com').searchParams.get('source'));
+    if (attempts === 1) {
+      return new Response(layerText.slice(0, 6)); // truncated stream (6 < 20)
+    }
+    if (attempts === 2) {
+      assert.equal(init?.headers?.Range, 'bytes=6-');
+      // Return wrong bytes for the resumed tail so SHA-256 fails after resume.
+      const badTail = 'X'.repeat(layerText.length - 6);
+      return new Response(badTail, { status: 206, headers: { 'Content-Range': `bytes 6-${layerText.length - 1}/${layerText.length}` } });
+    }
+    assert.equal(init?.headers?.Range, undefined, 'after digest mismatch, retry restarts from byte 0');
+    return new Response(layerText, { status: 200 });
+  });
+  done = new Promise(resolve => { finish = resolve; });
+  handler({ data: { repository: 'library/app', reference: 'latest', repoTag: 'app:latest', source: 'mirror-gcr', platform: 'linux/amd64', filename: 'app.tar', version: 'test', sessionId: 'image-fallback', retryDelays: [0, 0, 0, 0] } });
+  outcome = await done;
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(seenSources, ['mirror-gcr', 'mirror-gcr', 'auto']);
+});

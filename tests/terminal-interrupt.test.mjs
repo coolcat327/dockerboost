@@ -68,7 +68,7 @@ test('terminal summary starts below the finished progress table', async () => {
     await writeFile(helper, await readFile(resolve('public/download-images.sh')));
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs'); const a=process.argv.slice(2), out=a[a.indexOf('-o')+1], url=a.at(-1);
-if (url.endsWith('/api/download-plan')) fs.writeFileSync(out,JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:'sha256:'+'a'.repeat(64),size:3},layers:[]}));
+if (url.endsWith('/api/download-plan')) fs.writeFileSync(out,JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',size:3},layers:[]}));
 else fs.writeFileSync(out,'abc');
 `, {mode:0o755});
     const python = `import os, pty, select

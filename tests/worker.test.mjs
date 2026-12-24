@@ -385,6 +385,11 @@ test('digest blobs allow one-day browser caching while errors and upstream restr
   const cached = await request(path + '?source=mirror-gcr');
   assert.equal(cached.headers.get('cache-control'), 'private, max-age=86400');
   assert.equal(cached.body, upstream.body);
+  upstream = new Response('bl', { status: 206, headers: { 'content-range': 'bytes 0-1/4' } });
+  const partial = await request(path + '?source=mirror-gcr', { headers: { range: 'bytes=0-1' } });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('cache-control'), 'no-store');
+  assert.equal(partial.headers.get('content-range'), 'bytes 0-1/4');
   upstream = new Response('blob', { headers:{ 'cache-control':'no-store' } });
   assert.equal((await request(path + '?source=mirror-gcr')).headers.get('cache-control'),'no-store');
   upstream = new Response('missing', { status:404 });
@@ -743,4 +748,33 @@ test('Helm assets are pinned to the selected Linux architecture', async t => {
   assert.equal((await request(path + 'invalid')).status, 400);
   assert.equal((await request(path.replace('v4.1.0', 'v3.19.0') + 'archive')).status, 400);
   assert.equal(urls.length, 2);
+});
+
+test('install asset proxies forward Range headers and keep 206/416 uncached', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const range = init?.headers?.Range || init?.headers?.range;
+    if (range === 'bytes=10-') {
+      return new Response('tail', { status: 206, headers: { 'content-range': 'bytes 10-13/14', 'content-length': '4' } });
+    }
+    if (range === 'bytes=999-') {
+      return new Response('', { status: 416, headers: { 'content-range': 'bytes */14' } });
+    }
+    return new Response('full', { status: 200, headers: { 'content-length': '4' } });
+  });
+  for (const path of [
+    '/api/install/asset?arch=x86_64&docker=28.1.1&compose=2.35.1&kind=docker',
+    '/api/install/k3s/asset?arch=amd64&release=v1.34.1%2Bk3s1&kind=binary',
+    '/api/install/k3s/helm/asset?arch=amd64&release=v4.1.0&kind=archive'
+  ]) {
+    const partial = await request(path, { headers: { range: 'bytes=10-' } });
+    assert.equal(partial.status, 206);
+    assert.equal(partial.headers.get('cache-control'), 'no-store');
+    assert.equal(partial.headers.get('content-range'), 'bytes 10-13/14');
+    assert.equal(partial.headers.get('access-control-expose-headers'), 'Content-Range');
+    assert.equal(await partial.text(), 'tail');
+
+    const invalid = await request(path, { headers: { range: 'bytes=999-' } });
+    assert.equal(invalid.status, 416);
+    assert.equal(invalid.headers.get('cache-control'), 'no-store');
+  }
 });

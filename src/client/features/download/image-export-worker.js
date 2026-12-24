@@ -1,10 +1,17 @@
 import { downloadRequestUrl } from '../../common/download-cache-policy.js';
-import { writeOpfsFile, writeOpfsStream } from '../../common/opfs-file-writer.js';
+import { writeOpfsFile } from '../../common/opfs-file-writer.js';
 import { downloadDirectory } from '../../common/browser-download-task.js';
-import { Sha256 } from '../../common/sha256.js';
+import {
+  DEFAULT_TRANSFER_IDLE_TIMEOUT_MS,
+  DEFAULT_TRANSFER_RETRY_DELAYS,
+  downloadResumableToOpfs,
+  runConcurrentPool
+} from '../../common/resumable-transfer.js';
 import { archiveEntries, digestHex, writeArchive } from './archive-format.js';
 
 const accept = 'application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json';
+const BLOB_CONCURRENCY = 5;
+const FALLBACK_AUTO_AFTER_FAILURES = 2;
 
 self.addEventListener('message', (event) => {
   exportImage(event.data).then((result) => self.postMessage({ ok: true, result })).catch((error) => self.postMessage({ ok: false, error: error.message, code: error.code, retryable: error.retryable !== false }));
@@ -15,6 +22,7 @@ function platformError(message) { return Object.assign(new Error(message), { cod
 async function root() { return navigator.storage.getDirectory(); }
 async function directory(base, parts, create = true) { let current = base; for (const part of parts) current = await current.getDirectoryHandle(part, { create }); return current; }
 async function file(base, parts, create = true) { const dir = await directory(base, parts.slice(0, -1), create); return dir.getFileHandle(parts.at(-1), { create }); }
+async function removeFile(base, parts) { await directory(base, parts.slice(0, -1), false).then((parent) => parent.removeEntry(parts.at(-1))).catch(() => {}); }
 async function removeDirectory(base, name) { await base.removeEntry(name, { recursive: true }).catch(() => {}); }
 async function fetchManifest(url, version) { const response = await fetch(downloadRequestUrl(url, version), { headers: { Accept: accept } }); if (!response.ok) throw new Error(`镜像仓库返回 ${response.status}`); const bytes = new Uint8Array(await response.arrayBuffer()); return { manifest: JSON.parse(new TextDecoder().decode(bytes)), bytes }; }
 async function verifyManifest(bytes, digest) {
@@ -30,7 +38,8 @@ function selectPlatform(items, platform) {
   const matching = items.filter(item => item.platform?.os === os && item.platform?.architecture === architecture);
   return matching.find(item => (item.platform?.variant || undefined) === variant) || (!variant ? matching[0] : undefined);
 }
-async function exportImage({ repository, reference, repoTag, source, platform, filename, version, sessionId }) {
+
+async function exportImage({ repository, reference, repoTag, source, platform, filename, version, sessionId, retryDelays = DEFAULT_TRANSFER_RETRY_DELAYS, idleTimeoutMs = DEFAULT_TRANSFER_IDLE_TIMEOUT_MS }) {
   if (!navigator.storage?.getDirectory) throw new Error('此浏览器不支持本地大文件下载，请复制终端命令下载。');
   if (!sessionId || !/^image-[a-zA-Z0-9-]+$/.test(sessionId)) throw new Error('下载任务无效');
   const base = await root();
@@ -38,7 +47,8 @@ async function exportImage({ repository, reference, repoTag, source, platform, f
   // Each download owns a temporary session; the UI removes it after save handoff.
   await removeDirectory(job, 'export');
   self.postMessage({ phase: 'resolve' });
-  const sourceQuery = source ? `?source=${encodeURIComponent(source)}` : '';
+  const sourceQueryFor = value => value ? `?source=${encodeURIComponent(value)}` : '';
+  const sourceQuery = sourceQueryFor(source);
   let { manifest, bytes: manifestBytes } = await fetchManifest(`/v2/${repository}/manifests/${encodeURIComponent(reference)}${sourceQuery}`, version);
   if (repoTag.includes('@')) await verifyManifest(manifestBytes, reference);
   let selectedPlatform;
@@ -55,31 +65,56 @@ async function exportImage({ repository, reference, repoTag, source, platform, f
   const descriptors = [...blobs.values()];
   const total = descriptors.reduce((sum, item) => sum + Number(item.size || 0), 0);
   if (!Number.isSafeInteger(total)) throw new Error('blob 总大小超出支持范围。');
-  let completed = 0;
-  const download = async (descriptor, index, progressBytes) => {
-    const blobPath = ['blobs', 'sha256', digestHex(descriptor.digest)];
-    const response = await fetch(downloadRequestUrl(`/v2/${repository}/blobs/${descriptor.digest}${sourceQuery}`, version));
-    if (!response.ok) throw new Error(`下载 layer 失败 (${response.status})`);
-    const handle = await file(job, blobPath);
-    const hash = new Sha256();
-    try {
-      await writeOpfsStream(handle, response.body, { onChunk: (chunk, received) => {
-        if (received > Number(descriptor.size)) throw new Error('镜像层大小不匹配，已停止下载。');
-        hash.update(chunk);
-        progressBytes[index] = received;
-        self.postMessage({ phase: 'download', completed: completed + progressBytes.reduce((sum, value) => sum + value, 0), total });
-      }, onComplete: received => {
-        if (received !== Number(descriptor.size)) throw new Error('镜像层下载不完整，请重试。');
-        if (hash.hex() !== digestHex(descriptor.digest)) throw new Error('blob digest 校验失败，请重试。');
-      } });
-    } catch (error) {
-      await directory(job, blobPath.slice(0, -1), false).then((parent) => parent.removeEntry(blobPath.at(-1))).catch(() => {});
-      throw error;
-    }
-    progressBytes[index] = descriptor.size;
+
+  const receivedByIndex = descriptors.map(() => 0);
+  let retryingLayers = 0;
+  let resumedLayers = 0;
+  const emitDownloadProgress = () => {
+    const completed = receivedByIndex.reduce((sum, value) => sum + value, 0);
+    self.postMessage({ phase: 'download', completed, total, retryingLayers, resumedLayers });
   };
-  await download(descriptors[0], 0, [0]);
-  completed += descriptors[0].size;
+
+  const downloadBlob = async (descriptor, index) => {
+    const expectedHex = digestHex(descriptor.digest);
+    const expectedSize = Number(descriptor.size);
+    const blobPath = ['blobs', 'sha256', expectedHex];
+    let autoFallbackDisabled = !source || source === 'auto';
+    let lastAttemptUsedAuto = false;
+
+    await downloadResumableToOpfs({
+      getHandle: () => file(job, blobPath),
+      removeFile: () => removeFile(job, blobPath),
+      expectedSize,
+      expectedSha256: expectedHex,
+      retryDelays,
+      idleTimeoutMs,
+      errorLabel: '下载 layer 失败',
+      request: ({ attempt, offset, wantResume }) => {
+        const useAutoFallback = !autoFallbackDisabled && attempt >= FALLBACK_AUTO_AFTER_FAILURES;
+        lastAttemptUsedAuto = useAutoFallback;
+        const activeSource = useAutoFallback ? 'auto' : source;
+        const url = downloadRequestUrl(`/v2/${repository}/blobs/${descriptor.digest}${sourceQueryFor(activeSource)}`, version);
+        return fetch(url, wantResume ? { headers: { Range: `bytes=${offset}-` }, cache: 'no-store' } : undefined);
+      },
+      onNonOkResponse: (status) => {
+        if (lastAttemptUsedAuto && status === 404) autoFallbackDisabled = true;
+      },
+      onProgress: (received) => {
+        receivedByIndex[index] = received;
+        emitDownloadProgress();
+      },
+      onRetryingChange: (delta) => {
+        retryingLayers += delta;
+        emitDownloadProgress();
+      },
+      onResumed: () => {
+        resumedLayers++;
+        emitDownloadProgress();
+      }
+    });
+  };
+
+  await downloadBlob(descriptors[0], 0);
   let config;
   try { config = JSON.parse(await (await (await file(job, ['blobs', 'sha256', digestHex(manifest.config.digest)], false)).getFile()).text()); }
   catch { throw new Error('无法读取镜像架构配置，请重新解析。'); }
@@ -90,12 +125,9 @@ async function exportImage({ repository, reference, repoTag, source, platform, f
     || (!selectedPlatform && expectedVariant && config.variant !== expectedVariant)) {
     throw platformError(`镜像架构与 ${platform} 不匹配，请重新解析。`);
   }
-  for (let start = 1; start < descriptors.length; start += 5) {
-    const batch = descriptors.slice(start, start + 5);
-    const progressBytes = batch.map(() => 0);
-    await Promise.all(batch.map((descriptor, offset) => download(descriptor, offset, progressBytes)));
-    completed += batch.reduce((sum, descriptor) => sum + Number(descriptor.size || 0), 0);
-  }
+
+  await runConcurrentPool(descriptors.slice(1), BLOB_CONCURRENCY, (descriptor, offset) => downloadBlob(descriptor, offset + 1));
+
   const entries = await archiveEntries(manifest, repository, reference, repoTag, manifestBytes);
   for (const descriptor of descriptors) {
     entries.push([`blobs/sha256/${digestHex(descriptor.digest)}`, await (await file(job, ['blobs', 'sha256', digestHex(descriptor.digest)], false)).getFile()]);

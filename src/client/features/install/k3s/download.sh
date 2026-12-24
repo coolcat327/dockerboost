@@ -75,10 +75,43 @@ sums=sha256sum-$arch.txt
 asset() {
   local endpoint=$1 selected=$2 kind=$3 file=$4
   printf 'Downloading: %s\n' "$file"
-  local flags=(-fsSL)
-  [[ ! -t 2 ]] || flags=(-fSL --progress-bar)
-  fetch "${flags[@]}" --get --data-urlencode "arch=$arch" --data-urlencode "release=$selected" --data-urlencode "kind=$kind" --data-urlencode "version=$version" -o "release/$file" "$origin/api/install/k3s/$endpoint"
-  files+=("release/$file")
+  local dest="release/$file" part="release/$file.part"
+  local attempt=0 delay=1 allow_resume=1 curl_status=0
+  while :; do
+    local flags=(-fsSL)
+    [[ ! -t 2 ]] || flags=(-fSL --progress-bar)
+    flags+=(--connect-timeout 30 --speed-limit 1024 --speed-time 30)
+    if [[ $allow_resume -eq 1 && -s $part ]]; then
+      flags+=(-C -)
+    else
+      rm -f -- "$part"
+    fi
+    curl_status=0
+    curl "${flags[@]}" --get --data-urlencode "arch=$arch" --data-urlencode "release=$selected" --data-urlencode "kind=$kind" --data-urlencode "version=$version" -o "$part" "$origin/api/install/k3s/$endpoint" &
+    child=$!
+    wait "$child" || curl_status=$?
+    child=''
+    if [[ $curl_status -eq 0 && -f $part ]]; then
+      mv -- "$part" "$dest"
+      break
+    fi
+    if [[ $curl_status -eq 33 ]]; then
+      allow_resume=0
+      rm -f -- "$part"
+    fi
+    if [[ $attempt -ge 5 ]]; then
+      rm -f -- "$part"
+      return "$curl_status"
+    fi
+    attempt=$((attempt + 1))
+    printf 'Retrying %s (%s/5) in %ss\n' "$file" "$attempt" "$delay" >&2
+    sleep "$delay" &
+    child=$!
+    wait "$child"
+    child=''
+    if [[ $delay -lt 8 ]]; then delay=$((delay * 2)); fi
+  done
+  files+=("$dest")
   printf 'Downloaded: %s\n' "$file"
 }
 asset asset "$release" checksums "$sums"

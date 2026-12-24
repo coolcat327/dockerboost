@@ -19,10 +19,13 @@ export async function registryProxyResponse(request: Request, env: Env) {
     ? await registryPublicFetch(env, proxy.path + url.search, init, source || 'auto')
     : await registryFetch(env, proxy.path + url.search, init);
   const result = passthrough(response);
-  // Digest-addressed blobs are immutable; cache successful reads in the browser.
+  // Digest-addressed full blobs are immutable; cache successful 200 reads in the browser,
+  // while keeping 206 partial ranges uncached so resumed byte offsets never collide in HTTP caches.
   const upstreamPolicy = response.headers.get('cache-control') || '';
-  if (readOnly && [200, 206].includes(response.status) && /\/blobs\/sha256:[a-f0-9]{64}$/.test(proxy.path) && !/\b(no-store|no-cache)\b/i.test(upstreamPolicy)) {
+  if (readOnly && response.status === 200 && /\/blobs\/sha256:[a-f0-9]{64}$/.test(proxy.path) && !/\b(no-store|no-cache)\b/i.test(upstreamPolicy)) {
     result.headers.set('cache-control', 'private, max-age=86400');
+  } else if (readOnly && response.status === 206 && /\/blobs\/sha256:[a-f0-9]{64}$/.test(proxy.path)) {
+    result.headers.set('cache-control', 'no-store');
   } else if (upstreamPolicy) {
     result.headers.set('cache-control', upstreamPolicy);
   }

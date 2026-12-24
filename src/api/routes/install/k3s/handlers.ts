@@ -1,6 +1,6 @@
 import { HttpError } from '../../../common/errors';
 import { jsonResponse } from '../../../common/http';
-import { upstream } from '../upstream';
+import { streamInstallAsset, upstream } from '../upstream';
 import { helmHistory } from './helm-versions';
 
 const releasePattern = /^v1\.\d{1,3}\.\d{1,3}\+k3s\d{1,3}$/;
@@ -29,7 +29,7 @@ export async function helmAsset(request: Request) {
   if ((arch !== 'amd64' && arch !== 'arm64') || !helmPattern.test(release) ||
       (kind !== 'archive' && kind !== 'checksums')) throw new HttpError('Helm 版本、架构或文件类型无效', 400);
   const name = `helm-${release}-linux-${arch}.tar.gz`;
-  return streamAsset(`https://get.helm.sh/${name}${kind === 'checksums' ? '.sha256sum' : ''}`, 'Helm', request.signal);
+  return streamInstallAsset(request, `https://get.helm.sh/${name}${kind === 'checksums' ? '.sha256sum' : ''}`, 'Helm');
 }
 
 export async function k3sCatalog(request: Request) {
@@ -64,13 +64,5 @@ export async function k3sAsset(request: Request) {
     case 'installer': url = `https://raw.githubusercontent.com/k3s-io/k3s/${tag}/install.sh`; break;
     default: throw new HttpError('K3s 文件类型无效', 400);
   }
-  return streamAsset(url, 'GitHub K3s', request.signal);
-}
-
-async function streamAsset(url: string, source: string, signal: AbortSignal) {
-  const response = await upstream(url, source, signal);
-  const headers = new Headers({ 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=86400' });
-  const size = response.headers.get('content-length');
-  if (size && !response.headers.has('content-encoding')) headers.set('Content-Length', size);
-  return new Response(response.body, { headers });
+  return streamInstallAsset(request, url, 'GitHub K3s');
 }

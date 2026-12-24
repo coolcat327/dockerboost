@@ -35,7 +35,7 @@ if [ "$actual" -ne ${blob.size} ]; then
   exit 1
 fi`).join('\n');
   const download = `printf '%s\\n' ${quote(`Downloading ${blobs.length} blobs · ${Math.round(totalBytes / 1048576)} MB · max 5 concurrent`)}
-curl -fSL --retry 3 --connect-timeout 30 --parallel --parallel-max 5 --progress-bar ${curlArguments}
+curl -fSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 30 --parallel --parallel-max 5 --progress-bar ${curlArguments}
 ${checks}
 printf '%s\\n' ${quote(`Verified ${blobs.length} blobs · ${Math.round(totalBytes / 1048576)} MB`)}`;
   return `#!/bin/sh

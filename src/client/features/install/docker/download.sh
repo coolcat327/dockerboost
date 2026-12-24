@@ -47,14 +47,49 @@ arch=$arch
 docker_version=$docker
 compose_version=$compose
 EOF
+download_asset() {
+  file=$1 kind=$2
+  dest="$work/$name/$file"
+  part="$dest.part"
+  attempt=0 delay=1 allow_resume=1
+  while :; do
+    if [ -t 2 ]; then set -- -fSL --progress-bar; else set -- -fsSL; fi
+    set -- "$@" --connect-timeout 30 --speed-limit 1024 --speed-time 30
+    if [ "$allow_resume" -eq 1 ] && [ -s "$part" ]; then
+      set -- "$@" -C -
+    else
+      rm -f -- "$part"
+    fi
+    curl_status=0
+    curl "$@" --get --data-urlencode "arch=$arch" --data-urlencode "docker=$docker" --data-urlencode "compose=$compose" --data-urlencode "version=$version" --data-urlencode "kind=$kind" -o "$part" "$origin/api/install/asset" &
+    child=$!
+    wait "$child" || curl_status=$?
+    child=''
+    if [ "$curl_status" -eq 0 ] && [ -f "$part" ]; then
+      mv -- "$part" "$dest"
+      return 0
+    fi
+    if [ "$curl_status" -eq 33 ]; then
+      allow_resume=0
+      rm -f -- "$part"
+    fi
+    if [ "$attempt" -ge 5 ]; then
+      rm -f -- "$part"
+      return "$curl_status"
+    fi
+    attempt=$((attempt + 1))
+    printf 'Retrying %s (%s/5) in %ss\n' "$file" "$attempt" "$delay" >&2
+    sleep "$delay" &
+    child=$!
+    wait "$child"
+    child=''
+    if [ "$delay" -lt 8 ]; then delay=$((delay * 2)); fi
+  done
+}
 for kind in docker compose; do
   if [ "$kind" = docker ]; then file="docker-$docker.tgz"; else file=docker-compose; fi
   printf 'Downloading: %s\n' "$file"
-  if [ -t 2 ]; then set -- -fSL --progress-bar; else set -- -fsSL; fi
-  curl "$@" --retry 3 --get --data-urlencode "arch=$arch" --data-urlencode "docker=$docker" --data-urlencode "compose=$compose" --data-urlencode "version=$version" --data-urlencode "kind=$kind" -o "$work/$name/$file" "$origin/api/install/asset" &
-  child=$!
-  wait "$child"
-  child=''
+  download_asset "$file" "$kind"
   printf 'Downloaded: %s\n' "$file"
 done
 cd "$work/$name"

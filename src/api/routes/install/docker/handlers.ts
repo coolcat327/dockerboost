@@ -1,5 +1,5 @@
 import { jsonResponse } from '../../../common/http';
-import { upstream } from '../upstream';
+import { streamInstallAsset, upstream } from '../upstream';
 import { latestComposeVersion, architectures, composeAssetPath } from './releases';
 import { HttpError } from '../../../common/errors';
 
@@ -32,6 +32,5 @@ export async function assetResponse(request: Request) {
   if (kind !== 'docker' && kind !== 'compose') throw new HttpError('文件类型无效', 400);
   const dockerUrl = `https://download.docker.com/linux/static/stable/${selected.arch}/docker-${selected.docker}.tgz`;
   const composeUrl = `https://github.com${composeAssetPath(selected.arch, selected.compose)}`;
-  const response = await upstream(kind === 'docker' ? dockerUrl : composeUrl);
-  return new Response(response.body, { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=86400', ...(response.headers.has('content-length') ? { 'Content-Length': response.headers.get('content-length')! } : {}) } });
+  return streamInstallAsset(request, kind === 'docker' ? dockerUrl : composeUrl);
 }
