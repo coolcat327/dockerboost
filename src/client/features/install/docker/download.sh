@@ -28,7 +28,10 @@ work=$(mktemp -d "$script_dir/.dockerboost-install.XXXXXX")
 case "$version" in ''|*[!a-zA-Z0-9_-]*) exit 1 ;; esac
 mkdir -p "$work/$name/scripts"
 curl -fsSL -o "$work/toolkit.json" "$origin/assets/$version/docker-toolkit.json"
-for file in readme.md docker.service install_docker.sh uninstall_docker.sh scripts/common.sh; do
+# Use the same file list as the browser, accepting only flat kit and scripts/ names.
+kit_files=$(jq -er 'keys[] | select(. != "daemon.json") |
+  if test("^(scripts/)?[a-z][a-z0-9_]*[.](md|service|sh)$") then . else error("Invalid toolkit path") end' "$work/toolkit.json")
+for file in $kit_files; do
   jq -ejr --arg file "$file" '.[$file] | select(type == "string" and length > 0)' "$work/toolkit.json" > "$work/$name/$file"
 done
 if [ "$#" -eq 6 ]; then
@@ -58,9 +61,9 @@ for kind in docker compose; do
   printf 'Downloaded: %s\n' "$file"
 done
 cd "$work/$name"
-chmod +x docker-compose install_docker.sh uninstall_docker.sh
+chmod +x docker-compose *_docker.sh
 printf 'Creating bundle and checksums…\n'
-sha256sum "docker-$docker.tgz" docker-compose readme.md dist-info.txt docker.service scripts/common.sh install_docker.sh uninstall_docker.sh > SHA256SUMS
+sha256sum "docker-$docker.tgz" docker-compose dist-info.txt $kit_files > SHA256SUMS
 tar -cf "$work/$name.tar" -C "$work" "$name"
 ln "$work/$name.tar" "$output"
 echo "Saved: $output"

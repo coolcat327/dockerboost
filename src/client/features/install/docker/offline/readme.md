@@ -1,34 +1,10 @@
-# Docker / Compose 离线安装指南
+# Docker 和 Compose 离线安装
 
 作者：coolcat
 
-查看 dist-info.txt 确认架构、Docker 和 Compose 版本、打包来源及 本地打包时间和时区。
+解压校验后，选择脚本安装或[手动安装 Docker 和 Compose](#手动安装-docker-和-compose)，两种方式只需执行一种。
 
-packed_at 包含 UTC 偏移量（如 2026-12-13T15:30:00+08:00）。网页打包使用浏览器时间和时区名称（如 Asia/Shanghai），终端下载使用执行机器的时间和时区缩写。
-
-Docker 静态包包含 docker、dockerd、containerd、runc 等程序；Compose 作为 CLI 插件安装，并提供 docker-compose 兼容命令。
-
-## 环境要求
-
-目标机器需要 root 权限、systemd、POSIX sh、tar、grep、sed、coreutils，以及 Docker 所需的 Linux 内核、cgroups、iptables 和网络模块。静态包不会安装系统依赖，请提前准备好这些依赖。
-本包面向全新安装。已有 Docker 时，自动安装脚本会退出；手动安装前也应检查已有服务和二进制，避免混用不同版本。
-安装过程无需联网；运行容器需要另外准备镜像并用 docker load 导入。静态安装不会自动更新。
-
-## 文件说明
-
-- readme.md：本指南。
-- docker-*.tgz：所选架构的 Docker 官方静态程序。
-- docker-compose：所选架构的 Compose 程序。
-- daemon.json：Docker daemon 实际安装配置，允许离线修改。
-- docker.service：systemd 服务定义。
-- install_docker.sh：读取包内配置的安装脚本。
-- uninstall_docker.sh：按安装记录恢复的离线卸载脚本。
-- scripts/common.sh：安装和卸载共用的函数及安装记录管理。
-- SHA256SUMS：不含可编辑的 daemon.json，其余文件的传输完整性校验值，不是独立的官方发布签名。
-
-目标系统须提前安装 iptables 软件包（提供 iptables 和 ip6tables）；Docker 静态包不包含这些系统工具。Debian/Ubuntu 联网时可运行 sudo apt-get update && sudo apt-get install -y iptables；完全离线时需在相同发行版、版本和架构的联网环境准备软件包及其依赖后安装。
-
-## 1. 复制、解压和校验
+## 复制、解压和校验
 
 在联网机器下载完整 TAR 包，然后复制到目标机器。TAR 内包含与文件名同名的顶层文件夹，请在仅有此包的空目录解压：
 
@@ -41,18 +17,59 @@ uname -m
 
 确认所有校验均为 OK，且机器架构与 dist-info.txt 中的 arch 匹配。armhf 对应的 uname 输出通常为 armv7l。
 
-## 2. 自动安装（推荐）
+## 脚本预览
 
-```bash
+| 场景 | 预览命令 |
+|---|---|
+| 新机器安装 | `sudo sh install_docker.sh --dry-run` |
+| 已有 Docker，检查能否升级 | `sudo sh upgrade_docker.sh --dry-run` |
+| 恢复上次升级前的版本 | `sudo sh rollback_docker.sh --dry-run` |
+| 查看将卸载的文件和软件包 | `sudo sh uninstall_docker.sh --dry-run` |
+
+**去掉 `--dry-run` 才会执行。** 全新安装直接执行，升级、回滚和卸载需要输入 `y` 确认。预览会写日志，不停服。所有入口支持 `--help`。
+
+## 安装
+
+需要 root、systemd、sh、tar、coreutils、grep、sed、iptables 和 ip6tables。离线主机需提前准备依赖。安装和升级自动校验架构与 SHA256SUMS。校验和只检查传输完整性，请使用可信来源。
+
+```sh
 sudo sh install_docker.sh
+sudo docker info
+sudo docker compose version
 ```
 
-首次安装直接使用 daemon.json，不再询问参数。可在网页设置或解包后编辑，字段说明见第 5 节。若存在同目录的 daemon.json.bak，重装优先复用备份。若要使用新配置，请先将备份另存到安全位置。请通过可信渠道传输并检查配置。
-脚本先检查环境和配置，再复制程序、备份已有 daemon.json、安装服务并启动 Docker。
-Docker 程序按官方静态安装示例放在 /usr/bin，docker-compose 兼容命令也放在该目录；Compose 插件放在 /usr/local/lib/docker/cli-plugins。
-以下是不用脚本的手动安装步骤。
+- 首次安装使用包内 `daemon.json`。重装优先使用同目录的 `daemon.json.bak`，要改用新配置请先将备份另存。配置可编辑，不计入 SHA256SUMS。
+- `data-root` 决定数据目录，改路径不会迁移数据。`registry-mirrors` 可填镜像源列表。`userland-proxy-path` 应指向 /usr/bin/docker-proxy。
+- 离线导入镜像用 `sudo docker load -i image.tar`。在 Compose 项目目录运行 `sudo docker compose up -d --pull never`。
 
-## 3. 手动安装 Docker 程序
+## 已有 Docker
+
+正式操作前请备份业务数据、停止业务容器并核实共享运行时。
+
+**独立静态安装**可运行 `sudo sh upgrade_docker.sh`。默认继承 /etc/docker/daemon.json，缺失时使用包内配置。升级会替换程序和 docker.service，请先记录自定义启动参数。
+
+| 升级选项 | 作用 |
+|---|---|
+| `--use-package-config` | 改用包内配置 |
+| `--backup-data` | 停服后额外备份 DockerRootDir，需要本机 Docker 可连接、mountpoint 和足够磁盘空间 |
+
+两项可组合。独立 containerd 数据、外部卷和绑定挂载请另行备份。特殊挂载请使用存储快照。
+
+**DEB、RPM 或其他预装 Docker** 先预览卸载。无本包记录时，脚本检查 /usr/bin 和 /usr/local/bin 下的 dockerd，按文件归属调用 dpkg、rpm 或移除静态文件。外部安装保留独立 containerd、runc 和服务覆盖配置，可能仍会阻止新装。请核实依赖后处理。卸载会备份配置、保留数据目录，无法通过回滚恢复已卸载的软件包。
+
+## 回滚和排错
+
+- 升级失败先查看 `logs/` 和终端提示。在执行升级的目录运行 `sudo sh rollback_docker.sh`，不要先卸载。未备份数据时，旧版可能无法读取新版数据。有数据归档时，回滚会将当前数据另存到备份下的 `rollback.*/previous`。
+- 查看服务日志用 `sudo journalctl -u docker -n 100 --no-pager`。回滚后用 `sudo docker ps -a` 核实容器状态。
+- 保留整个解压目录。`install-state/` 保存安装记录，`backups/` 保存升级备份，`recovery` 标记中断操作。锁只在本目录有效，不要从多个包同时操作同一台机器。强制终止后，确认无脚本运行再清理残留的 `.offline-install.lock/`。不要将使用过的目录复制到其他主机。
+
+## 手动安装 Docker 和 Compose
+
+以下步骤适用于全新安装。请先完成上面的解压和校验，检查已有的 Docker、Compose、containerd 和 systemd 服务，避免覆盖现有安装。手动安装不会生成本包的安装记录。
+
+目标系统须提前安装 iptables 软件包（提供 iptables 和 ip6tables）；Docker 静态包不包含这些系统工具。Debian/Ubuntu 联网时可运行 sudo apt-get update && sudo apt-get install -y iptables；完全离线时需在相同发行版、版本和架构的联网环境准备软件包及其依赖后安装。
+
+### 1. 手动安装 Docker 程序
 
 ```bash
 tar -xzf docker-*.tgz
@@ -64,7 +81,7 @@ sudo install -m 755 docker/* /usr/bin/
 
 保持静态包内的程序版本一致，包含 docker-proxy；不要只复制 docker 客户端，否则没有 daemon 和容器运行时。
 
-## 4. 手动安装 Compose
+### 2. 手动安装 Compose
 
 ```bash
 sudo mkdir -p /usr/local/lib/docker/cli-plugins
@@ -76,7 +93,7 @@ docker-compose version
 
 CLI 插件目录让 docker compose 可用，符号链接让 docker-compose 可用。若链接位置已有文件，请先检查并备份，避免覆盖已有安装。
 
-## 5. 配置 Docker daemon
+### 3. 配置 Docker daemon
 
 daemon.json 中 userland-proxy-path 指向 /usr/bin/docker-proxy，必须与程序的安装路径一致，并在校验前确保该文件已安装且可执行；data-root 是镜像、容器与卷的数据目录；registry-mirrors 是 Docker Hub 加速地址；log-opts 限制容器日志的大小和数量；live-restore 允许 daemon 暂时不可用时保留容器运行。
 如需改变默认值，先编辑包内 daemon.json。禁用镜像源时将 registry-mirrors 设为 []。数据目录必须可写且磁盘空间充足。
@@ -92,7 +109,7 @@ sudo install -m 644 daemon.json /etc/docker/daemon.json
 
 配置无效时先修正，不要启动服务。修改运行中 Docker 的数据目录前应另行规划数据迁移。
 
-## 6. 注册和启动服务
+### 4. 注册和启动服务
 
 ```bash
 sudo install -m 644 docker.service /etc/systemd/system/docker.service
@@ -104,7 +121,7 @@ sudo docker info
 
 docker.service 调用 /usr/bin/dockerd，设置开机启动和故障重启。默认使用 Unix socket，不开放远程 TCP 管理端口。
 
-## 7. 导入离线镜像并运行
+### 5. 导入离线镜像并运行
 
 ```bash
 sudo docker load -i image.tar
@@ -117,25 +134,4 @@ sudo docker compose up -d --pull never
 
 离线 Compose 项目还需要准备环境文件、挂载文件和其他外部资源。缺失镜像时应回联网机器下载，而不是在离线机器执行 docker pull。
 
-## 8. 离线卸载和恢复
-
-先停止正在运行的容器，再执行：
-
-```bash
-sudo sh uninstall_docker.sh
-```
-
-安装记录 install-state/、配置备份 daemon.json.bak 和临时锁目录 .offline-install.lock/ 均放在安装、卸载脚本所在目录。请保留整个解压目录，后续从同一套目录安装或卸载；换一个没有安装记录的目录不会接管现有安装。重复安装同一版本时直接成功，保留安装后修改的配置；已有其他版本的记录时先卸载再安装。不覆盖已有 Docker、Compose、containerd 等程序或服务。
-卸载仍要求配套安装记录；未执行过新版安装、使用旧版脚本或手动安装时直接退出，不删除现有 Docker。允许修改 daemon.json、服务及其他已安装文件，不再要求与初始文件内容一致。卸载先连接本机 Docker 查询运行中的容器；有运行中的容器或活动服务无法查询时立即退出，不停止服务或删除文件。若 daemon 不可连接且服务已停止，则通过 procps 提供的 pgrep 检查 live-restore 残留的容器进程；无法检查或仍有残留进程时停止卸载。
-卸载前将当前 daemon.json 的实际内容（包括符号链接指向的配置）备份到脚本同目录下的 daemon.json.bak，然后移除安装清单中的程序、Compose 插件、服务、启动链接及 Docker 服务覆盖配置。备份保存在脚本同目录，不随程序卸载删除，重复卸载不覆盖它；下次安装自动复用，并在启动服务前用 dockerd 校验原样配置。备份无效时安装报错并保留记录，不静默改写备份。父目录被换成符号链接等不安全路径仍会拒绝操作。
-安装记录只保存版本、进度和卸载文件清单，不保存程序或配置的逐文件快照。安装失败可先运行卸载脚本清理后重新安装。不要手动删除安装记录或备份。两个脚本使用脚本同目录下的 .offline-install.lock/ 互斥；强制终止（例如 SIGKILL）可能留下锁，需确认没有安装/卸载进程后再移除该锁目录。
-镜像、容器、卷、Docker 数据目录及 daemon 产生的运行时数据不会自动删除，因此这是程序和服务的卸载，不是整机快照恢复。卸载检测到运行中的容器时会拒绝继续。
-
-## 排查和维护
-
-服务启动失败：sudo journalctl -u docker -n 100 --no-pager，检查内核、iptables、cgroups 和配置错误。
-普通用户权限不足时先使用 sudo；docker 用户组具有接近 root 的权限，只应添加可信用户。
-更新时重新下载对应架构安装包，备份配置及业务数据，停止服务后按计划替换全部程序，再验证并重启。
-
-官方说明：https://docs.docker.com/engine/install/binaries/
-Compose 说明：https://docs.docker.com/compose/install/linux/
+[Docker 静态安装](https://docs.docker.com/engine/install/binaries/) · [Compose 插件安装](https://docs.docker.com/compose/install/linux/)

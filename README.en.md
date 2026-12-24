@@ -96,7 +96,7 @@ Extract the archive, enter `k3s-offline/` and review `cluster.conf` and `nodes.c
 
 ### Docker installation and configuration
 
-- **Offline installation** Use a fresh Linux installation with systemd and dependencies such as `iptables` and `ip6tables`. DockerBoost selects the latest stable Compose build for the chosen architecture. Follow the bundled `readme.md`. Uninstall applies to installations recorded by the script.
+- **Offline installation** Requires Linux with systemd, `iptables`, `ip6tables` and `sha256sum`. For existing Docker hosts, start with `sudo sh upgrade_docker.sh --dry-run`. Standalone static installations support upgrades and manual rollback. Remove package-managed installations before installing the static build. DockerBoost selects the latest stable Compose build for the chosen architecture. Follow the bundled `readme.md`. Preview removal of common static, DEB and RPM installations with `sudo sh uninstall_docker.sh --dry-run`. Records and backups stay in the extracted folder.
 - **Online installation and mirrors** Online installation uses LinuxMirrors scripts. Restart Docker after applying mirror settings. On Docker Desktop, use its settings interface.
 - **Site updates** Older pages or copied versioned download commands may expire. Refresh the page and copy the command again.
 

@@ -96,7 +96,7 @@ DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中
 
 ### Docker 安装与配置
 
-- **离线安装** 适用于全新安装的 systemd Linux，目标机需要 `iptables`、`ip6tables` 等系统依赖。DockerBoost 按所选架构匹配适用的最新正式版 Compose，操作步骤见包内 `readme.md`。卸载仅处理脚本有记录的安装。
+- **离线安装** 适用于 systemd Linux，需要 `iptables`、`ip6tables` 和 `sha256sum`。已有 Docker 时先运行 `sudo sh upgrade_docker.sh --dry-run`。支持独立静态安装的升级与手动回滚，软件包安装需先卸载再安装。DockerBoost 按所选架构匹配适用的最新正式版 Compose，操作步骤见包内 `readme.md`。卸载支持常见静态、DEB 和 RPM 安装，运行 `sudo sh uninstall_docker.sh --dry-run` 预览。记录和备份保存在解压目录。
 - **在线安装与镜像加速** 在线安装使用 LinuxMirrors 脚本。应用镜像加速配置后需重启 Docker，Docker Desktop 用户可通过设置界面应用。
 - **站点更新** 旧页面或已复制的版本化下载命令可能失效，刷新后重新复制即可。
 

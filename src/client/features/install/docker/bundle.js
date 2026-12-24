@@ -1,6 +1,12 @@
 import { packingTime } from '../packing-time.js';
 import daemon from './offline/daemon.json' with { type: 'json' };
 
+export const toolkitNames = [
+  'readme.md', 'daemon.json', 'docker.service',
+  'install_docker.sh', 'upgrade_docker.sh', 'rollback_docker.sh', 'uninstall_docker.sh',
+  'scripts/common.sh', 'scripts/install.sh', 'scripts/backup.sh'
+];
+
 export const defaults = {
   root: daemon['data-root'], mirrors: daemon['registry-mirrors'].join(', '),
   size: daemon['log-opts']['max-size'], count: daemon['log-opts']['max-file'],

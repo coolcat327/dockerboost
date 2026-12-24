@@ -19,15 +19,15 @@ test('fixed Docker scripts use package metadata and common lifecycle code', asyn
   assert.doesNotMatch(files['readme.md'], /juejin/);
   assert.match(files['readme.md'], /手动安装 Docker/);
   assert.match(files['readme.md'], /作者：coolcat/);
-  assert.match(files['install_docker.sh'], /cli-plugins\/docker-compose/);
-  assert.match(files['install_docker.sh'], /--validate/);
-  assert.match(files['install_docker.sh'], /install -m 755 "\$work"\/docker\/\* \/usr\/bin\//);
+  assert.match(files['scripts/install.sh'], /cli-plugins\/docker-compose/);
+  assert.match(files['scripts/install.sh'], /--validate/);
+  assert.match(files['scripts/install.sh'], /install -m 755 "\$work"\/docker\/\* \/usr\/bin\//);
   assert.match(files['docker.service'], /ExecStart=\/usr\/bin\/dockerd/);
   assert.equal(spawnSync('sh', ['-n'], { input: files['uninstall_docker.sh'] }).status, 0);
   assert.match(files['dist-info.txt'], /packed_at=.+[+-]\d\d:\d\d\ntimezone=.+/);
   assert.match(files['dist-info.txt'], /arch=aarch64\ndocker_version=28\.1\.1\ncompose_version=2\.35\.1/);
   assert.equal(files['install_docker.sh'], installFiles('armhf', '27.0.1', '2.0.1')['install_docker.sh']);
-  for (const file of ['scripts/common.sh', 'install_docker.sh', 'uninstall_docker.sh']) {
+  for (const file of Object.keys(files).filter(name => name.endsWith('.sh'))) {
     assert.equal(spawnSync('sh', ['-n'], { input: files[file] }).status, 0);
   }
 });
@@ -75,15 +75,12 @@ if [ -z "$proxy" ]; then
 fi
 [[ "$proxy" = /* && -x "$proxy" ]] || exit 2
 `, { mode: 0o755 });
-    assert.equal(spawnSync('tar', ['-czf', 'docker-29.9.0.tgz', 'docker'], { cwd: temp }).status, 0);
     const files = installFiles('x86_64', '29.9.0', '5.6.0');
-    await writeFile(join(temp, 'daemon.json'), files['daemon.json']);
-    const installer = files['install_docker.sh'];
-    const start = installer.indexOf('work=$(mktemp -d)');
-    const end = installer.indexOf('# Prepare the uninstall manifest');
+    await writeFile(join(temp, 'input.json'), files['daemon.json']);
+    const installer = files['scripts/install.sh'];
     const result = spawnSync('bash', ['-euo', 'pipefail'], {
       cwd: temp, encoding: 'utf8',
-      input: `docker=29.9.0\n${installer.slice(start, end)}\ncat "$work/daemon.json"\n`
+      input: `${installer}\nwork="$PWD"\nconfig_source=input.json\nprepare_config\ncat daemon.json\n`
     });
     assert.equal(result.status, 0, result.stderr);
     const config = JSON.parse(result.stdout);
@@ -103,8 +100,8 @@ test('missing firewall utilities stop the installer before unpacking or system c
     for (const [name, body] of [['dirname', 'echo .'], ['id', 'echo 0'], ['systemctl', 'exit 0'], ['tar', 'exit 0']]) {
       await writeFile(join(dir, 'bin', name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     }
-    const script = installFiles('x86_64', '29.9.0', '5.6.0')['install_docker.sh'];
-    const result = spawnSync('/bin/bash', ['-c', script], { cwd: dir, env: { ...process.env, PATH: join(dir, 'bin') }, encoding: 'utf8' });
+    const script = installFiles('x86_64', '29.9.0', '5.6.0')['scripts/install.sh'];
+    const result = spawnSync('/bin/bash', ['-c', 'fail() { echo "$*" >&2; exit 1; }\n' + script + '\ncheck_bundle'], { cwd: dir, env: { ...process.env, PATH: join(dir, 'bin') }, encoding: 'utf8' });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /缺少 iptables/);
     assert.match(result.stderr, /离线主机需提前准备/);

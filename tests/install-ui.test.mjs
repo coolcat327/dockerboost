@@ -26,7 +26,7 @@ test('installation switches all labels and command hints without losing versions
   assert.match(panel.querySelector('#install-package-tree').textContent,/docker-28.1.1.tgz/);
   assert.match(panel.querySelector('#install-package-tree').textContent,/readme.md/);
   assert.match(panel.querySelector('#install-package-tree').textContent, /^docker-offline-x86_64-docker-28\.1\.1-compose-2\.35\.1\/\n/);
-  assert.match(panel.querySelector('#install-package-tree').textContent, /^├── scripts\/\n│   └── common\.sh$/m);
+  assert.match(panel.querySelector('#install-package-tree').textContent, /^├── scripts\/\n│   ├── common\.sh\n│   ├── install\.sh\n│   └── backup\.sh$/m);
   assert.doesNotMatch(panel.querySelector('#install-package-tree').textContent, /scripts\/common\.sh/);
   assert.match(panel.querySelector('#install-package-tree').textContent, /└── SHA256SUMS$/);
   assert.equal(panel.querySelector('#install-package-name').textContent, 'docker-offline-x86_64-docker-28.1.1-compose-2.35.1.tar');
@@ -263,7 +263,7 @@ test('browser bundle keeps every file under one folder with working relative che
   assert.equal(JSON.parse(extract('daemon.json'))['data-root'], '/srv/docker');
   assert.doesNotMatch(extract('SHA256SUMS').toString(), /daemon.json/);
   assert.match(extract('dist-info.txt').toString(), /source=web/);
-  assert.equal(extract('scripts/common.sh').toString(), toolkit['scripts/common.sh']);
+  for (const name of Object.keys(toolkit).filter(name => name.endsWith('.sh'))) assert.equal(extract(name).toString(), toolkit[name]);
   for (const line of extract('SHA256SUMS').toString().trim().split('\n')) {
     const [hash, name] = line.split('  ');
     assert.equal(createHash('sha256').update(extract(name)).digest('hex'), hash);

@@ -1,4 +1,4 @@
-import { defaults, configuration, bundleFiles } from './bundle.js';
+import { defaults, configuration, bundleFiles, toolkitNames } from './bundle.js';
 import { downloadBundle } from '../download.js';
 import { shellQuote } from '../../../common/shell-quote.js';
 import { buildVersion, downloadRequestUrl, staticAssetUrl } from '../../../common/download-cache-policy.js';
@@ -17,7 +17,7 @@ const translations = {
     resources: '相关资源', binariesGuide: 'Docker 静态安装指南', composeGuide: 'Compose 安装指南', online: '在线安装', onlineHelp: '在线安装脚本来自 LinuxMirrors，提供 Docker 安装与换源的交互引导。在联网 Linux 主机上以 root 运行，按提示选择版本和镜像源；需要 Bash 和 curl。', onlineLink: 'LinuxMirrors 安装说明',
     offline: '离线安装', offlineHelp: '适用于全新安装的 systemd Linux。包含安装说明、Docker 静态包、Compose、daemon.json、服务文件、校验文件及安装/卸载脚本。',
     chooseArch: '请选择 CPU 架构', currentArch: '当前：', chooseVersion: '请先选择 CPU 架构', versionUnavailable: '分享的版本已不可用，请重新选择版本', cpu: 'CPU 架构', dockerVersion: 'Docker 版本', download: '下载', stop: '停止下载', share: '分享', downloadCommand: '下载离线安装包',
-    installHelp: '在联网 Linux 机器下载，完成后将 tar 包复制到离线机器。解压：<code>tar -xf docker-offline-*.tar</code>，进入解压出的同名文件夹，再执行 <code>sudo sh install_docker.sh</code>。首次安装读取包内 <code>daemon.json</code>，可在解包后修改。重装优先复用 <code>daemon.json.bak</code>。卸载运行 <code>sudo sh uninstall_docker.sh</code>，仅卸载有记录的安装，备份当前配置供重装复用。', dockerLink: 'Docker 静态包', composeLink: 'Compose 发布版本',
+    installHelp: '在联网 Linux 机器下载，完成后将 tar 包复制到离线机器。解压：<code>tar -xf docker-offline-*.tar</code>，进入解压出的同名文件夹，再执行 <code>sudo sh install_docker.sh</code>。首次安装读取包内 <code>daemon.json</code>，可在解包后修改。重装优先复用 <code>daemon.json.bak</code>。已有 Docker 可先运行 <code>sudo sh upgrade_docker.sh --dry-run</code> 预览升级。卸载运行 <code>sudo sh uninstall_docker.sh</code>，核对清单后输入 y 确认，支持常见外部安装。记录和备份保存在本包目录。', dockerLink: 'Docker 静态包', composeLink: 'Compose 发布版本',
     waiting: '选择版本后自动显示下载命令', loading: '正在读取官方版本列表…', ready: '版本已就绪。', unavailable: '此架构暂无匹配的 Docker / Compose 版本，请选择其他架构。', retry: '请重新选择 CPU 架构重试。', package: '离线安装包',
     unsupported: '此浏览器不支持本地文件暂存，请使用下载命令', failed: '下载失败'
   },
@@ -29,7 +29,7 @@ const translations = {
     resources: 'Related resources', binariesGuide: 'Docker binary installation guide', composeGuide: 'Compose installation guide', online: 'Online installation', onlineHelp: 'The installation script is provided by LinuxMirrors and guides you through Docker installation and mirror selection. Run as root on an online Linux host; requires Bash and curl.', onlineLink: 'LinuxMirrors installation guide',
     offline: 'Offline installation', offlineHelp: 'For a fresh installation on systemd Linux. Includes an installation guide, Docker binaries, Compose, daemon.json, a service unit, checksums and install/uninstall scripts.',
     chooseArch: 'Select CPU architecture', currentArch: 'Current: ', chooseVersion: 'Select CPU architecture first', versionUnavailable: 'Shared version unavailable; select another version', cpu: 'CPU architecture', dockerVersion: 'Docker version', download: 'Download', stop: 'Stop download', share: 'Share', downloadCommand: 'Download offline bundle',
-    installHelp: 'Download on an online Linux host, then transfer the tar to the offline machine. Extract with <code>tar -xf docker-offline-*.tar</code>, enter the extracted folder, then run <code>sudo sh install_docker.sh</code>. Edit <code>daemon.json</code> before first install if needed. Reinstalls prefer <code>daemon.json.bak</code>. Uninstall with <code>sudo sh uninstall_docker.sh</code>; only recorded installations are removed and the current configuration is saved for reinstall.', dockerLink: 'Docker binaries', composeLink: 'Compose releases',
+    installHelp: 'Download on an online Linux host, then transfer the tar to the offline machine. Extract with <code>tar -xf docker-offline-*.tar</code>, enter the extracted folder, then run <code>sudo sh install_docker.sh</code>. Edit <code>daemon.json</code> before first install if needed. Reinstalls prefer <code>daemon.json.bak</code>. Preview upgrades with <code>sudo sh upgrade_docker.sh --dry-run</code>. Uninstall with <code>sudo sh uninstall_docker.sh</code>; review the list and enter y to confirm. Common external installations are supported. Records and backups stay in the extracted folder.', dockerLink: 'Docker binaries', composeLink: 'Compose releases',
     waiting: 'Select versions to show the download command', loading: 'Loading official versions…', ready: 'Versions ready.', unavailable: 'No matching Docker / Compose versions for this architecture. Choose another architecture.', retry: 'Select the CPU architecture again to retry.', package: 'Offline bundle',
     unsupported: 'Local file storage is unavailable. Use the download command.', failed: 'Download failed'
   }
@@ -71,8 +71,7 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     const preview = panel.querySelector('#install-package-tree');
     preview.classList.toggle('has-directory-tree', !!docker.value);
     preview.textContent = docker.value ? packageTree(bundleName(), [
-      'readme.md', 'dist-info.txt', 'scripts/common.sh', `docker-${docker.value}.tgz`,
-      'docker-compose', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'SHA256SUMS'
+      ...toolkitNames, 'dist-info.txt', `docker-${docker.value}.tgz`, 'docker-compose', 'SHA256SUMS'
     ]) : text.waiting;
   };
   const json = async (url, options) => {

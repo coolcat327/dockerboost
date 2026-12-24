@@ -96,7 +96,7 @@ Helm 默认为不安装。版本目录由维护的正式历史版本（`src/api/
 
 ## Docker 离线安装包
 
-网页与终端共用版本目录下的 `docker-toolkit.json`，由 `src/client/features/install/docker/offline/` 中的固定文件构建。打包时写入 `daemon.json` 和 `dist-info.txt`。前者可以离线编辑，不计入校验清单，后者记录来源、本地打包时间和时区、架构和两个版本号。首次安装使用包内配置，重装优先复用同目录的 `daemon.json.bak`。详见[包内说明](../src/client/features/install/docker/offline/readme.md)。
+网页与终端共用版本目录下的 `docker-toolkit.json`，由 `src/client/features/install/docker/offline/` 中的固定文件构建。打包时写入 `daemon.json` 和 `dist-info.txt`。前者可以离线编辑，不计入校验清单，后者记录来源、本地打包时间和时区、架构和两个版本号。首次安装使用包内配置，重装优先复用同目录的 `daemon.json.bak`。安装与升级自动校验 SHA256SUMS，升级入口为 `upgrade_docker.sh`，手动回滚入口为 `rollback_docker.sh`。解压目录独立保存 `logs/`、`install-state/`、`backups/`、恢复标记和锁。四个入口均支持 `--help` 和 `--dry-run`，预览会写日志，不停服。无本包记录时检测常见外部安装，确认后才卸载。详见[包内说明](../src/client/features/install/docker/offline/readme.md)。
 
 ### 终端下载
 

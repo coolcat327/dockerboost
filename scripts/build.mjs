@@ -1,3 +1,4 @@
+import { toolkitNames } from '../src/client/features/install/docker/bundle.js';
 import { config } from '../config.js';
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
@@ -54,7 +55,7 @@ await cp(publicDir, assetDir, {
 // Only publish files explicitly included in each offline kit.
 const dockerDir = resolve(root, 'src/client/features/install/docker/offline');
 const dockerKit = {};
-for (const name of ['readme.md', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'scripts/common.sh']) {
+for (const name of toolkitNames) {
   dockerKit[name] = await readFile(resolve(dockerDir, name), 'utf8');
 }
 await writeFile(resolve(assetDir, 'docker-toolkit.json'), JSON.stringify(dockerKit));
