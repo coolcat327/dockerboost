@@ -5,9 +5,9 @@
 ## 系统组成
 
 - 页面使用原生 JavaScript 与 CSS，提供安装、配置、拉取、下载、转换、手册六个功能标签；页面共享能力位于前端 common。
-- 共用 Hono 应用处理 API 与 Registry 请求，由 Cloudflare Workers 和 EdgeOne Edge Functions 的薄入口适配平台。
+- 共用 Hono 应用处理 API 与 Registry 请求，由 Cloudflare Workers、EdgeOne Edge Functions 和 ESA Edge Functions 的薄入口适配平台。
 - 服务端解析元数据并流式转发二进制；浏览器或终端负责暂存、校验与 TAR 组装，服务端不组装归档。
-- 构建将页面与版本化静态资源输出到 `dist/`；Cloudflare Assets 或 EdgeOne Pages 分发资源。
+- 构建将页面与版本化静态资源输出到 `dist/`；Cloudflare Assets、EdgeOne Pages 或 ESA Pages 分发资源。
 
 ## 项目结构
 
@@ -21,7 +21,7 @@
 | `src/client/common/` | 前端复用能力，例如镜像选择、语言、浏览器下载任务与文件写入 |
 | `src/client/styles/` | 页面与共用样式，由 index.css 统一导入；功能专属样式留在 features 对应目录 |
 | `src/api/app.ts` | 共用 Hono 应用，挂载业务路由并统一处理错误 |
-| `src/api/platforms/` | Cloudflare 与 EdgeOne 平台入口 |
+| `src/api/platforms/` | Cloudflare、EdgeOne 与 ESA 平台入口 |
 | `edge-functions/` | EdgeOne 的 `/api` 与 `/v2` 文件路由 |
 | `src/api/routes/` | 业务路由：install、images、download、registry、share、status；各目录 index.ts 注册子路由 |
 | `src/api/common/` | 跨业务复用能力，例如镜像源配置与选择、Registry 请求、镜像解析及 HTTP 适配 |
@@ -36,7 +36,7 @@
 | `docs/archive/` | 已完成计划与历史验证 |
 | `docs/plans/` | 待执行或仍在验收的计划；完成记录移至 docs/archive/plans |
 | `config.js` | 页面公开配置与默认镜像源 |
-| `wrangler.jsonc`、`edgeone.json` | 两个平台的构建与部署配置 |
+| `wrangler.jsonc`、`edgeone.json`、`esa.jsonc` | 三个平台的构建与部署配置 |
 | `.github/workflows/` | 持续验证与部署 |
 
 ## 依赖方向

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "A Docker toolkit for Cloudflare Workers and EdgeOne Pages.",
+  "description": "A Docker toolkit for Cloudflare Workers, EdgeOne Pages and Alibaba Cloud ESA.",
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "wrangler dev",
@@ -17,7 +17,10 @@
     "dev:assets": "node scripts/dev-assets.mjs",
     "dev:edgeone": "edgeone makers dev --port 5173",
     "deploy:edgeone": "edgeone makers deploy --area overseas",
-    "deploy:edgeone:preview": "edgeone makers deploy --area overseas -e preview"
+    "deploy:edgeone:preview": "edgeone makers deploy --area overseas -e preview",
+    "dev:esa": "pnpm run build && esa-cli dev",
+    "deploy:esa:preview": "pnpm run build && esa-cli deploy --environment staging",
+    "deploy:esa": "pnpm run build && esa-cli deploy --environment production"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260918.1",

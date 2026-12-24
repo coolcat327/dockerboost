@@ -33,7 +33,7 @@ async function hashTree(relative) {
   }
 }
 for (const path of ['src', 'public', 'scripts', 'edge-functions']) await hashTree(path);
-for (const path of ['config.js', 'package.json', 'pnpm-lock.yaml', 'wrangler.jsonc', 'edgeone.json']) {
+for (const path of ['config.js', 'package.json', 'pnpm-lock.yaml', 'wrangler.jsonc', 'edgeone.json', 'esa.jsonc']) {
   versionHash.update(path); versionHash.update(await readFile(resolve(root, path)));
 }
 const version = Array.from(versionHash.digest().subarray(0, 8), byte => String.fromCharCode(97 + byte % 26)).join('');

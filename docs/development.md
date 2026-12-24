@@ -22,6 +22,7 @@ pnpm run dev
 | `pnpm run dev` | Cloudflare 本地运行，包含页面与 API |
 | `pnpm run dev:assets` | 仅启动前端资源服务，默认 5173 端口，不提供 API |
 | `pnpm run dev:edgeone` | EdgeOne 本地运行；登录、关联与端口约定见[平台开发与部署](deployment.md#edgeone-开发与部署) |
+| `pnpm run dev:esa` | ESA 本地运行，需另外安装官方 ESA CLI，默认 18080；前端改动后重新构建，见[ESA 部署](deployment.md#阿里云-esa-pages-开发与部署) |
 
 前端资源服务监听源码和配置变化后重新构建，刷新浏览器查看结果。修改源码及 `public/`，不要手工修改 `dist/`、`node_modules/` 或本地平台状态目录。
 

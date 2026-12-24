@@ -10,7 +10,7 @@
 
 </div>
 
-DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中在一个页面，可部署在 Cloudflare Workers 和 EdgeOne Pages。下载镜像时，服务端流式转发，浏览器或终端在本地组装 TAR。下载端无需安装 Docker。
+DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中在一个页面，可部署在 Cloudflare Workers、EdgeOne Pages，并提供阿里云 ESA Pages 接入（需完成平台验收）。下载镜像时，服务端流式转发，浏览器或终端在本地组装 TAR。下载端无需安装 Docker。
 
 <p align="center">
   <a href="docs/assets/workflow-demos/project-architecture-our-zh.gif"><img src="docs/assets/workflow-demos/project-architecture-our-zh.gif" width="100%" alt="DockerBoost 架构与下载数据流：浏览器或终端经 Cloudflare Workers 或 EdgeOne Pages 上的 API 请求 Registry，服务端流式转发配置与镜像层，下载端本地组装 TAR，再拷贝到目标 Docker 主机导入" /></a>
@@ -119,7 +119,7 @@ pnpm run validate
 
 ## 部署
 
-先安装依赖。页面公开配置和默认镜像源位于 `config.js`，平台配置位于 `wrangler.jsonc` 和 `edgeone.json`。
+先安装依赖。页面公开配置和默认镜像源位于 `config.js`，平台配置位于 `wrangler.jsonc`、`edgeone.json` 和 `esa.jsonc`。
 
 ### Cloudflare Workers
 
@@ -140,7 +140,19 @@ pnpm exec edgeone makers link
 pnpm run deploy:edgeone
 ```
 
-两个平台的部署命令都会构建完整项目。EdgeOne 发布脚本使用 `--area overseas`，同时发布静态资源与边缘函数。
+EdgeOne 发布脚本使用 `--area overseas`，同时发布静态资源与边缘函数。
+
+### 阿里云 ESA Pages
+
+安装官方 ESA CLI，先部署测试环境：
+
+```sh
+npm install -g esa-cli
+esa-cli login
+pnpm run deploy:esa:preview
+```
+
+验收通过后执行 `pnpm run deploy:esa`。默认子请求配额可能不足以运行多镜像源探测；大文件传输、回源网络及配额需要在 ESA 上验证。也可通过 ESA 控制台导入 Git 仓库。现有 GitHub Actions 暂不发布 ESA。
 
 GitHub Actions 会验证 Pull Request，推送 `main` 后验证并发布已配置的平台。手动运行可以选择分支和平台，并更新对应的生产站点。认证、预览和运行时变量见[平台开发与部署](docs/deployment.md)。
 

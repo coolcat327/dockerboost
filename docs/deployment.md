@@ -1,6 +1,6 @@
 # 平台开发与部署
 
-本文维护 Cloudflare Workers 与 EdgeOne Pages 的认证、平台启动、发布、CI 和运行时配置。命令及自动化行为以根目录 `package.json`、`wrangler.jsonc`、`edgeone.json` 和 `.github/workflows/deploy.yml` 为准。执行以下命令前，需在项目根目录完成依赖安装。
+本文维护 Cloudflare Workers、EdgeOne Pages 与阿里云 ESA Pages 的认证、平台启动、发布、CI 和运行时配置。命令及自动化行为以根目录 `package.json`、`wrangler.jsonc`、`edgeone.json`、`esa.jsonc` 和 `.github/workflows/deploy.yml` 为准。执行以下命令前，需在项目根目录完成依赖安装。
 
 ## GitHub Actions
 
@@ -66,12 +66,47 @@ pnpm run deploy:edgeone
 
 前端直接由 Pages 托管，仅 `/api`、`/v2` 进入边缘函数；没有 Node.js 云函数或服务端归档。正式切换前，在 overseas 预览环境验证海外 Registry 回源、鉴权、Range/HEAD、大镜像层、长时间传输和取消；本地测试不能确认平台的传输配额与网络表现。参见 [EdgeOne CLI](https://edgeone.cloud.tencent.com/pages/document/162936923278893056) 和 [边缘函数](https://pages.edgeone.ai/document/edge-functions)。
 
+## 阿里云 ESA Pages 开发与部署
+
+使用 ESA **函数和 Pages → Pages**，由边缘函数（V8 Isolate）和静态资源组成完整应用，不使用 Region 云函数。根目录 `esa.jsonc` 固定项目名称、TypeScript 入口、安装和构建命令及 `dist` 资源目录。所有请求先进入边缘函数，避免单级 glob 漏掉嵌套的 Registry 路径，也确保导航请求的 API 错误不会被 SPA 回退吞掉；静态请求通过 Assets 绑定读取。此策略会增加静态访问的函数调用量。
+
+CLI 单独安装（未纳入项目锁文件；当前环境无法访问 npm 验证或安装 CLI）。登录使用 RAM AccessKey 或临时凭据，不写入仓库：
+
+```sh
+pnpm install --frozen-lockfile
+npm install -g esa-cli
+esa-cli --version
+pnpm run dev:esa
+```
+
+默认打开 `http://localhost:18080`。CLI 本地调试无需登录；前端变更后重新运行构建。先检查 `esa.jsonc` 的 `name` 是否为目标项目，再登录并发布测试环境：
+
+```sh
+esa-cli login
+pnpm run validate
+pnpm run deploy:esa:preview
+esa-cli deployments list
+# 验收后才发布生产环境
+pnpm run deploy:esa
+```
+
+CLI 发布脚本先执行现有静态构建，再调用 ESA CLI 打包入口及静态资源；不要仅上传 `dist/`。也可以在 ESA 控制台创建 Pages 导入 GitHub/Gitee 项目，选择对应分支和 Node.js 22 或更新版本；根目录配置覆盖控制台中的安装、构建与资源目录配置。现有 GitHub Actions 保持 Cloudflare / EdgeOne 发布逻辑，ESA 使用控制台 Git 集成或 CLI 单独发布，避免重复发布。测试地址验收通过后，在 Pages 的域名管理配置自定义域名，根据控制台提示完成 DNS 记录与 HTTPS 校验。
+
+### ESA 平台验收与限制
+
+- 官方文档标示默认单次函数 4 个子请求，重定向也计入；默认 7 个镜像源的自动探测、Registry 鉴权及多架构解析可能超限。正式使用完整功能前申请更高子请求配额并实测；配额未提高时优先手动选择源，且仍可能因鉴权或重定向超限。项目不修改自动选择契约或静默丢弃镜像源。
+- 平台文档标示响应时间上限 120 秒、首数据等待 10 秒；长时间大镜像层、K3s airgap 包、GitHub/Docker 回源和跨境访问均需真实测试。Fetch 仅支持标准 HTTP(S) 端口的域名回源，并可能自动解压 HTTP gzip；必须检查 Range/HEAD、哈希、Content-Length、取消与重定向行为，不能把本地模拟流测试等同于平台支持。优先选择具备海外回源能力的加速区域（如控制台提供）。
+- 上线前用测试域名检查首页与 `/api/health`、`/api/sources`、未知 API 404、多架构查询、指定源及自动源下载、终端拉取与大型安装包。当前未完成真实 ESA 运行时或部署验收。
+
+官方参考：[CLI](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/functions-and-pages-cli-tool)、[构建配置](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/build-pages)、[函数路由优先级](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/function-usage)、[Assets 绑定](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/access-assets-using-edge-functions)、[函数变量](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/function-variable)、[平台限制](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/what-is-functions-and-pages)、[Fetch](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/fetch-1)、[CLI 源码及配置](https://github.com/aliyun/alibabacloud-esa-cli)。
+
 ## 运行时配置
 
 - 页面作者、公开链接与默认镜像源在根目录 `config.js` 配置，修改后重新构建部署。不要在此文件写入凭据。
 - `IMAGE_SOURCES` 完整替换默认镜像源列表；字段、示例与校验规则见[镜像源配置](api.md#镜像源配置)。
 - Cloudflare：在 Worker → Settings → Variables and Secrets 添加 JSON 类型的 `IMAGE_SOURCES`，直接填写数组；也可在 `wrangler.jsonc` 的 `vars.IMAGE_SOURCES` 中配置数组。本项目使用 `keep_vars` 保留控制台的非密钥变量；显式写入 Wrangler 配置的同名值优先。
 - EdgeOne：设置同名运行时变量，填写 JSON 数组字符串；分别检查生产与预览配置。
+- ESA：在函数和 Pages 的函数变量中配置 `IMAGE_SOURCES` 为 JSON 数组字符串，分别配置测试环境和生产环境；非生产分支与测试环境绑定。
 
 ## 发布检查
 
@@ -79,6 +114,6 @@ pnpm run deploy:edgeone
 
 ## 主站静态页面响应头
 
-Cloudflare 的 `public/_headers` 与 EdgeOne 的 `edgeone.json` 为 `/`、`/index.html` 保持一致的基础页面策略：禁止 MIME 嗅探、跨站只发送来源、禁用未使用的摄像头 / 麦克风 / 定位、禁止 object 和 base 注入、只允许同源框架嵌入。版本化静态缓存与 Registry / API 传输规则保持原有契约。
+Cloudflare 的 `public/_headers`、EdgeOne 的 `edgeone.json` 与 ESA 平台入口为 `/`、`/index.html` 保持一致的基础页面策略：禁止 MIME 嗅探、跨站只发送来源、禁用未使用的摄像头 / 麦克风 / 定位、禁止 object 和 base 注入、只允许同源框架嵌入。版本化静态缓存与 Registry / API 传输规则保持原有契约。
 
 当前 CSP 只限制 object、base 与嵌入，不能视为完整的脚本注入防护。现有 HTML 模板与富文本翻译均为仓库内受控常量，镜像、服务名和外部错误以 textContent / 表单 value 渲染。严格 script-src 哈希策略、Trusted Types、报告收集及跨源隔离需要独立验证动态导入、模板、Worker 与平台响应头后再部署；不在未知依赖条件下直接启用。页面不依赖第三方运行脚本、账号 cookie 或跨站窗口消息；不需要 SharedArrayBuffer 隔离，也不修改公开 Registry 的 CORS。

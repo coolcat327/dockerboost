@@ -10,7 +10,7 @@
 
 </div>
 
-DockerBoost is a Docker toolkit for Cloudflare Workers and EdgeOne Pages. Generate installation and pull commands, configure registry mirrors, and prepare offline archives from one page. The server streams image data while your browser or terminal builds TAR archives locally. The download machine can run without Docker.
+DockerBoost is a Docker toolkit for Cloudflare Workers and EdgeOne Pages, with an Alibaba Cloud ESA Pages adapter pending platform acceptance. Generate installation and pull commands, configure registry mirrors, and prepare offline archives from one page. The server streams image data while your browser or terminal builds TAR archives locally. The download machine can run without Docker.
 
 <p align="center">
   <a href="docs/assets/workflow-demos/project-architecture-our-en.gif"><img src="docs/assets/workflow-demos/project-architecture-our-en.gif" width="100%" alt="DockerBoost architecture and download flow: a browser or terminal requests Registry data through the API on Cloudflare Workers or EdgeOne Pages; the server streams config and layers back for local TAR assembly, then the archive is copied to a Docker host for import" /></a>
@@ -119,7 +119,7 @@ See the guide for prerequisites, debugging entry points, and individual checks. 
 
 ## Deployment
 
-Install dependencies first. Set public page settings and default image sources in `config.js`. Platform settings live in `wrangler.jsonc` and `edgeone.json`.
+Install dependencies first. Set public page settings and default image sources in `config.js`. Platform settings live in `wrangler.jsonc`, `edgeone.json`, and `esa.jsonc`.
 
 ### Cloudflare Workers
 
@@ -140,7 +140,19 @@ pnpm exec edgeone makers link
 pnpm run deploy:edgeone
 ```
 
-The deploy commands build the complete project for both platforms. The EdgeOne script uses `--area overseas` and publishes the static assets and edge functions together.
+The EdgeOne script uses `--area overseas` and publishes the static assets and edge functions together.
+
+### Alibaba Cloud ESA Pages
+
+Install the official ESA CLI and deploy to staging first:
+
+```sh
+npm install -g esa-cli
+esa-cli login
+pnpm run deploy:esa:preview
+```
+
+After platform acceptance, run `pnpm run deploy:esa`. The default subrequest quota may be insufficient for multi-registry discovery; verify large downloads, upstream connectivity, and quotas on ESA. Alternatively, import the Git repository in the ESA console. Existing GitHub Actions do not deploy ESA yet.
 
 GitHub Actions validates pull requests and deploys the configured platforms after validation on pushes to `main`. Manual runs let you select a branch and platform and update the corresponding production site. [Authentication, previews, and runtime variables](docs/deployment.md)
 

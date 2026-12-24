@@ -1,0 +1,16 @@
+{
+  "name": "dockerboost",
+  "description": "DockerBoost toolkit",
+  "entry": "./src/api/platforms/esa.ts",
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "pnpm run build",
+  "assets": {
+    "directory": "./dist"
+  },
+  // A bare * matches only one path segment. Route all paths through the adapter
+  // to preserve nested Registry paths and API errors even for browser navigation.
+  "edgeFunctionFirst": true,
+  "dev": {
+    "port": 18080
+  }
+}

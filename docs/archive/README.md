@@ -12,3 +12,4 @@
 | [炭灰视觉与工具区反馈](plans/visual-refinement.md) | 主题、动效与状态反馈 |
 | [Bits 视觉细节增强](plans/bits-polish.md) | 边缘光与按钮反馈 |
 | [Hono 路由与业务目录迁移](plans/hono-routing.md) | 路由分层与 SHA/TAR 依赖替换 |
+| [ESA Pages 平台适配](plans/esa-pages.md) | ESA 入口、静态托管、发布脚本与平台验收限制 |
