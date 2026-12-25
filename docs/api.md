@@ -8,7 +8,7 @@
 
 | 路径 | 参数 | 返回与用途 |
 | --- | --- | --- |
-| `/api/install/catalog` | `arch` | JSON `{ docker: string[], compose: string }`：Docker 版本列表和匹配架构的 Compose 最新正式版；缓存 5 分钟 |
+| `/api/install/catalog` | `arch` | JSON `{ docker: string[], compose: string, composeVersions: string[] }`：Docker 版本列表、Compose 最新正式版及合并内置维护清单后的降序版本列表（优先 GitHub 302 轻量探测，限流或失败时切换 Homebrew 源并短期缓存，上游均不可用时降级返回已缓存或内置维护清单）；响应缓存 5 分钟 |
 | `/api/install/asset` | `arch`、`docker`、`compose`、`kind` | 流式返回官方二进制，支持 `Range` / `Content-Range` / `206` 断点续传透传；`kind` 为 `docker` 或 `compose`；200 缓存 1 天，206/416 为 `no-store` |
 | `/api/install/k3s/catalog` | 无 | JSON `{ versions: string[] }`，官方 stable 在首位，包含 latest 和从 stable 往前最多三个次版本范围内的正式通道，去重，缓存 5 分钟 |
 | `/api/install/k3s/asset` | 必填 `arch`、`release`、`kind` | `amd64` 或 `arm64`，版本如 `v1.34.1%2Bk3s1`（加号需编码），按版本流式返回 `binary`、`images`、`checksums` 或 `installer`，支持 `Range` 透传；200 缓存 1 天，206/416 为 `no-store` |

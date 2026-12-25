@@ -65,22 +65,25 @@ test('JSON APIs, errors and installation catalog work without static Response.js
     }
   } });
   t.after(() => Object.defineProperty(globalThis, 'Headers', headersDescriptor));
-  t.mock.method(globalThis, 'fetch', async url => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
     const address = String(url);
     if (address.includes('download.docker.com')) return new Response('<a href="docker-28.0.1.tgz">Docker</a>');
     if (address.endsWith('/releases/latest')) {
-      const response = new Response('');
-      Object.defineProperty(response, 'url', { value: 'https://github.com/docker/compose/releases/tag/v2.35.0' });
-      return response;
+      assert.equal(init.redirect, 'manual');
+      return new Response(null, { status: 302, headers: { location: 'https://github.com/docker/compose/releases/tag/v5.9.0' } });
     }
-    return new Response('<a href="/docker/compose/releases/download/v2.35.0/docker-compose-linux-aarch64">Compose</a>');
+    throw new Error(`unexpected fetch: ${address}`);
   });
   const request = path => onRequest({ request: new Request(`https://edge.example${path}`), env: {} });
   const catalog = await request('/api/install/catalog?arch=aarch64&version=m4FP7HdW');
   assert.equal(catalog.status, 200);
   assert.equal(catalog.headers.get('content-type'), 'application/json');
   assert.equal(catalog.headers.get('cache-control'), 'public, max-age=300');
-  assert.deepEqual(await catalog.json(), { docker: ['28.0.1'], compose: '2.35.0' });
+  const catalogData = await catalog.json();
+  assert.deepEqual(catalogData.docker, ['28.0.1']);
+  assert.equal(catalogData.compose, '5.9.0');
+  assert.equal(catalogData.composeVersions[0], '5.9.0');
+  assert.ok(catalogData.composeVersions.length > 1);
   for (const path of ['/api/health', '/api/sources']) {
     const response = await request(path);
     assert.equal(response.status, 200);

@@ -1,6 +1,6 @@
 import { jsonResponse } from '../../../common/http';
 import { streamInstallAsset, upstream } from '../upstream';
-import { latestComposeVersion, architectures, composeAssetPath } from './releases';
+import { composeVersions, architectures, composeAssetPath } from './releases';
 import { HttpError } from '../../../common/errors';
 
 const versionPattern = /^\d+\.\d+\.\d+$/;
@@ -18,12 +18,12 @@ function options(url: URL) {
 }
 export async function catalogResponse(request: Request) {
   const arch = architecture(new URL(request.url));
-  const [listing, compose] = await Promise.all([
-    upstream(`https://download.docker.com/linux/static/stable/${arch}/`).then(r => r.text()),
-    latestComposeVersion(arch)
+  const [listing, composeList] = await Promise.all([
+    upstream(`https://download.docker.com/linux/static/stable/${arch}/`, undefined, request.signal).then(r => r.text()),
+    composeVersions(request.signal)
   ]);
   const docker = [...new Set([...listing.matchAll(/href="docker-(\d+\.\d+\.\d+)\.tgz"/g)].map(m => m[1]))].sort((a,b) => b.localeCompare(a, undefined, { numeric: true }));
-  return jsonResponse({ docker, compose }, { headers: { 'Cache-Control': 'public, max-age=300' } });
+  return jsonResponse({ docker, compose: composeList[0], composeVersions: composeList }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 }
 export async function assetResponse(request: Request) {
   const url = new URL(request.url);

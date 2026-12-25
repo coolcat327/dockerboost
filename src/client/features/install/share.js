@@ -6,7 +6,7 @@ import { expandNodes, ipv4, network } from './k3s/nodes.js';
 const maxFragmentLength = 64 * 1024;
 const switches = ['traefik', 'servicelb', 'storage', 'metrics', 'snapshots'];
 const fields = {
-  docker: ['arch', 'docker', ...Object.keys(dockerDefaults)],
+  docker: ['arch', 'docker', 'compose', ...Object.keys(dockerDefaults)],
   k3s: ['arch', 'release', 'helm', 'nodes', 'endpoint', 'dir', 'days', 'pod', 'service', ...switches, 'hours', 'retention']
 };
 
@@ -14,6 +14,7 @@ function validOptions(mode, options) {
   if (mode === 'docker') {
     return ['', 'x86_64', 'aarch64', 'armhf', 'ppc64le', 's390x'].includes(options.arch)
       && (!options.docker || (options.arch && /^\d+\.\d+\.\d+$/.test(options.docker)))
+      && (!options.compose || (options.arch && /^\d+\.\d+\.\d+$/.test(options.compose)))
       && ['true', 'false'].includes(options.live) && !!dockerConfiguration(options).config;
   }
   const pod = network(options.pod), service = network(options.service);
@@ -38,6 +39,7 @@ export function restoreInstallShare(hash) {
     || [...params.keys()].some(key => !['mode', 'v', ...fields[mode]].includes(key) || params.getAll(key).length !== 1)) return null;
   const options = Object.fromEntries(fields[mode].map(key => [key, params.get(key)]));
   if (mode === 'docker' && options.driver === null) options.driver = dockerDefaults.driver;
+  if (mode === 'docker' && options.compose === null) options.compose = '';
   if (mode === 'k3s' && options.helm === null) options.helm = 'none';
   if (Object.values(options).some(value => value === null) || !validOptions(mode, options)) return null;
   return { mode, options };
@@ -45,7 +47,12 @@ export function restoreInstallShare(hash) {
 
 export function encodeInstallShare(mode, options) {
   const params = new URLSearchParams({ v: '1', mode });
-  for (const key of fields[mode]) params.set(key, mode === 'k3s' && key === 'helm' ? options[key] ?? 'none' : options[key]);
+  for (const key of fields[mode]) {
+    const value = mode === 'k3s' && key === 'helm' ? options[key] ?? 'none'
+      : mode === 'docker' && key === 'compose' ? options[key] ?? ''
+      : options[key];
+    params.set(key, value);
+  }
   const hash = installSharePrefix + params;
   if (hash.length > maxFragmentLength) throw new Error('SHARE_TOO_LARGE');
   if (!restoreInstallShare(hash)) throw new Error('SHARE_INVALID');

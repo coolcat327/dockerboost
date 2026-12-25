@@ -14,7 +14,7 @@ test('installation switches all labels and command hints without losing versions
   t.after(() => { globalThis.Option = previousOption; globalThis.window = previousWindow; });
   globalThis.Option = function(label,value) { this.value=value; };
   globalThis.window = { location:{ origin:'https://example.com' } };
-  t.mock.method(globalThis,'fetch',async () => Response.json({ docker:['28.1.1'], compose:'2.35.1' }));
+  t.mock.method(globalThis,'fetch',async () => Response.json({ docker:['28.1.1'], compose:'5.8.1', composeVersions:['5.8.1', '2.40.3'] }));
   const instance = feature.init({ panel });
   assert.equal(panel.querySelector('#install-download').disabled, true);
   assert.equal(panel.querySelector('[data-copy="install-command"]').disabled, true);
@@ -25,11 +25,11 @@ test('installation switches all labels and command hints without losing versions
   assert.equal(panel.querySelector('#install-status').textContent,'Versions ready.');
   assert.match(panel.querySelector('#install-package-tree').textContent,/docker-28.1.1.tgz/);
   assert.match(panel.querySelector('#install-package-tree').textContent,/readme.md/);
-  assert.match(panel.querySelector('#install-package-tree').textContent, /^docker-offline-x86_64-docker-28\.1\.1-compose-2\.35\.1\/\n/);
+  assert.match(panel.querySelector('#install-package-tree').textContent, /^docker-offline-x86_64-docker-28\.1\.1-compose-5\.8\.1\/\n/);
   assert.match(panel.querySelector('#install-package-tree').textContent, /^├── scripts\/\n│   └── common\.sh$/m);
   assert.doesNotMatch(panel.querySelector('#install-package-tree').textContent, /scripts\/common\.sh/);
   assert.match(panel.querySelector('#install-package-tree').textContent, /└── SHA256SUMS$/);
-  assert.equal(panel.querySelector('#install-package-name').textContent, 'docker-offline-x86_64-docker-28.1.1-compose-2.35.1.tar');
+  assert.equal(panel.querySelector('#install-package-name').textContent, 'docker-offline-x86_64-docker-28.1.1-compose-5.8.1.tar');
   assert.match(labels[4].innerHTML, /Download on an online Linux host/);
   assert.equal(panel.querySelector('[data-copy="install-command"]').disabled, false);
   assert.match(panel.querySelector('#install-command').textContent, /^curl /);
@@ -39,10 +39,14 @@ test('installation switches all labels and command hints without losing versions
   assert.match(labels[4].innerHTML, /在联网 Linux 机器下载/);
   assert.match(panel.querySelector('#install-command').textContent, /^curl /);
   assert.equal(panel.querySelector('#install-docker').value,'28.1.1');
+  assert.equal(panel.querySelector('#install-compose').value,'5.8.1');
   panel.querySelector('#install-docker').value = '27.0.0';
   panel.querySelector('#install-docker').listeners.change();
+  panel.querySelector('#install-compose').value = '2.40.3';
+  panel.querySelector('#install-compose').listeners.change();
   assert.match(panel.querySelector('#install-package-tree').textContent, /├── docker-27\.0\.0\.tgz/);
-  assert.match(panel.querySelector('#install-command').textContent, /'27\.0\.0'/);
+  assert.equal(panel.querySelector('#install-package-name').textContent, 'docker-offline-x86_64-docker-27.0.0-compose-2.40.3.tar');
+  assert.match(panel.querySelector('#install-command').textContent, /'27\.0\.0' '2\.40\.3'/);
   assert.doesNotMatch(panel.querySelector('#install-command').textContent, /expires=|24 小时/);
   assert.equal(labels[2].innerHTML, '下载');
   assert.equal(labels[3].innerHTML, '分享');
@@ -54,7 +58,7 @@ test('Docker configuration share copies a local link and restores settings and t
     addEventListener(event, fn) { this.listeners[event] = fn; }, replaceChildren() { this.value = ''; },
     add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } });
   const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); }, querySelectorAll() { return []; } };
-  const settings = { ...defaults, arch: 'aarch64', docker: '27.0.0', root: '/srv/docker', mirrors: 'https://mirror.example.com', size: '25m', count: '8', live: 'false' };
+  const settings = { ...defaults, arch: 'aarch64', docker: '27.0.0', compose: '2.40.3', root: '/srv/docker', mirrors: 'https://mirror.example.com', size: '25m', count: '8', live: 'false' };
   const sharedInstallHash = encodeInstallShare('docker', settings);
   const copied = [], messages = [], history = [];
   const globals = {
@@ -70,7 +74,7 @@ test('Docker configuration share copies a local link and restores settings and t
   let catalogUnavailable = true;
   const requests = t.mock.method(globalThis, 'fetch', async () => catalogUnavailable
     ? Response.json({ error: 'Unavailable' }, { status: 503 })
-    : Response.json({ docker: ['28.1.1', '27.0.0'], compose: '2.35.1' }));
+    : Response.json({ docker: ['28.1.1', '27.0.0'], compose: '5.8.1', composeVersions: ['5.8.1', '2.40.3'] }));
   const instance = feature.init({ panel, sharedInstallHash, flash: message => messages.push(message) });
   instance.setLanguage(feature.messages.en);
   await new Promise(setImmediate);
@@ -83,6 +87,7 @@ test('Docker configuration share copies a local link and restores settings and t
   await panel.querySelector('#install-arch').listeners.change();
   assert.equal(requests.mock.callCount(), 2);
   assert.equal(panel.querySelector('#install-docker').value, settings.docker);
+  assert.equal(panel.querySelector('#install-compose').value, settings.compose);
   assert.equal(panel.querySelector('#docker-root').value, settings.root);
   assert.equal(panel.querySelector('.docker-settings').open, true);
   assert.match(panel.querySelector('#install-command').textContent, /27\.0\.0.*srv\/docker/);

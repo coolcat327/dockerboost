@@ -4,8 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
-const { outputFiles } = await build({ stdin: { contents: "export * from './src/api/routes/install/docker/handlers';", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', platform: 'neutral' });
-const { catalogResponse, assetResponse } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+const { outputFiles } = await build({
+  stdin: {
+    contents: "export * from './src/api/routes/install/docker/handlers'; export { resetComposeVersionCache } from './src/api/routes/install/docker/releases'; export { composeHistory } from './src/api/routes/install/docker/compose-versions';",
+    resolveDir: process.cwd()
+  },
+  bundle: true, write: false, format: 'esm', platform: 'neutral'
+});
+const { catalogResponse, assetResponse, resetComposeVersionCache, composeHistory } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 const handlers = { catalog: catalogResponse, asset: assetResponse };
 const req = async path => {
   const request = new Request(`https://example.com/api/install/${path}`);
@@ -34,20 +40,91 @@ test('fixed Docker scripts use package metadata and common lifecycle code', asyn
 test('invalid inputs fail before fetching', async () => {
   for (const path of ['catalog?arch=nope', 'asset?docker=1;id&compose=2.0.0', 'asset?docker=28.1.1&compose=2.35.1&kind=other']) await assert.rejects(req(path));
 });
-test('catalog uses the latest official release without the GitHub API', async t => {
-  t.mock.method(globalThis, 'fetch', async url => {
+test('catalog resolves Compose via a manual 302 redirect, merges history, and caches across architectures', async t => {
+  resetComposeVersionCache();
+  t.after(() => resetComposeVersionCache());
+  let githubHits = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
     const value = String(url);
     assert.ok(!value.includes('api.github.com'));
-    if (value.endsWith('/latest')) {
-      const response = new Response('release');
-      Object.defineProperty(response, 'url', { value:'https://github.com/docker/compose/releases/tag/v2.35.1' });
-      return response;
+    assert.ok(!value.includes('/expanded_assets/'));
+    if (value.endsWith('/releases/latest')) {
+      githubHits += 1;
+      assert.equal(init.redirect, 'manual');
+      return new Response(null, { status: 302, headers: { location: 'https://github.com/docker/compose/releases/tag/v5.9.0' } });
     }
-    if (value.includes('/expanded_assets/')) return new Response('<a href="/docker/compose/releases/download/v2.35.1/docker-compose-linux-armv7">asset</a>');
     return new Response('<a href="docker-28.1.1.tgz"></a>');
   });
-  assert.deepEqual(await (await req('catalog?arch=armhf')).json(), { docker:['28.1.1'], compose:'2.35.1' });
-  await assert.rejects(req('catalog?arch=aarch64'), /没有 aarch64/);
+  const expectedVersions = ['5.9.0', ...composeHistory];
+  assert.deepEqual(await (await req('catalog?arch=armhf')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
+  assert.equal(githubHits, 1);
+});
+
+test('catalog falls back to Homebrew when GitHub returns 429', async t => {
+  resetComposeVersionCache();
+  t.after(() => resetComposeVersionCache());
+  let githubHits = 0, brewHits = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    const value = String(url);
+    if (value.endsWith('/releases/latest')) {
+      githubHits += 1;
+      return new Response('rate limited', { status: 429 });
+    }
+    if (value.includes('formulae.brew.sh')) {
+      brewHits += 1;
+      return Response.json({ versions: { stable: '5.9.2' } });
+    }
+    return new Response('<a href="docker-28.1.1.tgz"></a>');
+  });
+  const expectedVersions = ['5.9.2', ...composeHistory];
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: '5.9.2', composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], compose: '5.9.2', composeVersions: expectedVersions });
+  assert.equal(githubHits, 1);
+  assert.equal(brewHits, 1);
+});
+
+test('catalog falls back to maintained Compose history when all upstreams fail and backs off', async t => {
+  resetComposeVersionCache();
+  t.after(() => resetComposeVersionCache());
+  let githubHits = 0, brewHits = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    const value = String(url);
+    if (value.endsWith('/releases/latest')) {
+      githubHits += 1;
+      return new Response('rate limited', { status: 429 });
+    }
+    if (value.includes('formulae.brew.sh')) {
+      brewHits += 1;
+      return new Response('unavailable', { status: 503 });
+    }
+    return new Response('<a href="docker-28.1.1.tgz"></a>');
+  });
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: composeHistory[0], composeVersions: [...composeHistory] });
+  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], compose: composeHistory[0], composeVersions: [...composeHistory] });
+  assert.equal(githubHits, 1);
+  assert.equal(brewHits, 1);
+});
+
+test('catalog keeps the last cached Compose version when a refresh hits 429 on all sources', async t => {
+  resetComposeVersionCache();
+  t.after(() => resetComposeVersionCache());
+  t.mock.timers.enable({ apis: ['Date'] });
+  let phase = 'ok';
+  t.mock.method(globalThis, 'fetch', async url => {
+    const value = String(url);
+    if (value.endsWith('/releases/latest')) {
+      if (phase === 'ok') return new Response(null, { status: 302, headers: { location: '/docker/compose/releases/tag/v5.9.0' } });
+      return new Response('rate limited', { status: 429 });
+    }
+    if (value.includes('formulae.brew.sh')) return new Response('unavailable', { status: 503 });
+    return new Response('<a href="docker-28.1.1.tgz"></a>');
+  });
+  const expectedVersions = ['5.9.0', ...composeHistory];
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
+  phase = 'rate-limit';
+  t.mock.timers.tick(30 * 60 * 1000 + 1);
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
 });
 test('asset returns upstream stream without buffering', async t => {
   const upstream = new Response('binary');
