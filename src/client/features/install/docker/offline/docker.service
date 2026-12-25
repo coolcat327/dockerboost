@@ -1,17 +1,19 @@
 [Unit]
 Description=Docker Engine
-After=network-online.target
+After=network-online.target nss-lookup.target firewalld.service time-set.target
 Wants=network-online.target
 
 [Service]
 Type=notify
 ExecStart=/usr/bin/dockerd
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutStartSec=0
 Restart=always
 RestartSec=2
 Delegate=yes
 KillMode=process
-LimitNOFILE=infinity
 LimitNPROC=infinity
+LimitCORE=infinity
 TasksMax=infinity
 
 [Install]
