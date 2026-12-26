@@ -34,9 +34,7 @@ export const feature = {
     selection.init();
     form.addEventListener('submit', (event) => event.preventDefault());
     shareButton.addEventListener('click', () => shareSelection({ tab: 'pull', selection, button: shareButton, messages, flash }));
-    selection.onPlatformChange(() => {
-      try { buildPull(); } catch { /* wait for a valid name */ }
-    });
+    selection.onPlatformChange(buildPull);
     const batch = initBatchPull({ panel, locale, messages, selectionStore });
     return { setLanguage: (message) => { selection.setLanguage(); if (commandState) showStatus(commandState); batch.setLanguage(message === feature.messages.en); } };
   }

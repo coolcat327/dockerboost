@@ -1,11 +1,11 @@
 import { messages } from './messages.js';
 import { batchCommands } from './terminal-commands.js';
 import { initBatch } from './batch.js';
-import { exportArchiveWithRetry } from './export-archive.js';
+import { downloadImage } from './image-export-client.js';
 import { clearDownloadCaches } from '../../common/browser-download-task.js';
 import { formatImageMetadata } from '../../common/transfer-progress.js';
 import { createDownloadProgress } from '../../common/download-progress.js';
-import { archiveFilename } from '../../common/image-reference.js';
+import { inspectBlobs } from '../../../common/image-manifest.js';
 import { createImageSelection } from '../../common/image-selection.js';
 import { shareSelection } from '../../common/share-link.js';
 
@@ -33,81 +33,82 @@ export const feature = {
   let activeExport;
   let needsReparse = false;
   let selection;
-  let inspectionController;
-  let inspectionToken = 0;
-  let inspectionLabel = '';
-  let inspectionDetails;
-  let inspectionVisible = false;
+  let inspection;
+  let singleManifestDetails;
+  const platformDetails = new Map();
 
+  const cancelInspection = () => {
+    inspection?.controller?.abort();
+    inspection = undefined;
+  };
+  const renderInspection = () => {
+    if (!inspection) return;
+    const metadata = formatImageMetadata(inspection.details, messages().layerUnit, messages().sizeSeparator);
+    progress.info([inspection.label, metadata].filter(Boolean).join(' · '));
+  };
   const buildDownload = () => {
+    cancelInspection();
     const { image: input, platform, platformUnsupported, resolvedSource } = selection.current();
-    if (!input.trim()) { showCommandStatus('waitingPlatforms'); return; }
-    if (!platform) { showCommandStatus(platformUnsupported ? 'unsupportedPlatforms' : 'noPlatforms'); if (!activeExport) browserDownload.setAttribute('aria-disabled', 'true'); return; }
+    if (!input.trim() || !platform) {
+      showCommandStatus(!input.trim() ? 'waitingPlatforms' : platformUnsupported ? 'unsupportedPlatforms' : 'noPlatforms');
+      if (!activeExport) {
+        browserDownload.setAttribute('aria-disabled', 'true');
+        progress.clear();
+      }
+      return;
+    }
     const image = selection.resolve();
     browserDownload.removeAttribute('aria-disabled');
     commandState = ''; copyCommand.disabled = false;
     loadCommand.textContent = batchCommands([{ image: image.original, platform, source: resolvedSource }], window.location.origin);
-  };
-  const cancelInspection = () => {
-    inspectionController?.abort();
-    inspectionController = undefined;
-    inspectionToken++;
-    inspectionVisible = false;
-  };
-  const renderInspection = () => {
-    if (!inspectionVisible) return;
-    const metadata = formatImageMetadata(inspectionDetails, messages().layerUnit, messages().sizeSeparator);
-    progress.info([inspectionLabel, metadata].filter(Boolean).join(' · '));
-  };
-  const showInspection = () => {
-    cancelInspection();
-    const { platform, resolvedSource } = selection.current();
-    const image = selection.resolve();
-    inspectionLabel = `${resolvedSource} · ${image.original} · ${platform}`;
-    inspectionDetails = undefined;
-    inspectionVisible = true;
+    if (activeExport) return;
+
+    inspection = {
+      label: `${resolvedSource} · ${image.original} · ${platform}`,
+      details: singleManifestDetails ?? platformDetails.get(platform)
+    };
     renderInspection();
+    if (inspection.details) return;
     const controller = new AbortController();
-    inspectionController = controller;
-    const token = inspectionToken;
-    const url = `/api/inspect?image=${encodeURIComponent(image.upstream)}&platform=${encodeURIComponent(platform)}&source=${encodeURIComponent(resolvedSource)}`;
-    fetch(url, { signal: controller.signal }).then(async (response) => {
-      if (!response.ok) throw new Error('无法读取镜像大小');
-      return response.json();
-    }).then((details) => {
-      if (token !== inspectionToken) return;
-      inspectionDetails = details;
+    inspection.controller = controller;
+    const url = `/api/inspect?image=${encodeURIComponent(image.original)}&platform=${encodeURIComponent(platform)}&source=${encodeURIComponent(resolvedSource)}`;
+    fetch(url, { signal: controller.signal }).then(async response => {
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
+      const details = await response.json();
+      if (controller.signal.aborted) return;
+      platformDetails.set(platform, details);
+      inspection.details = details;
       renderInspection();
     }).catch(() => { /* Platform selection remains usable when size lookup fails. */ });
   };
   browserDownload.addEventListener('click', async (event) => {
     event.preventDefault();
     if (activeExport) {
-      activeExport.controller.abort();
+      activeExport.abort();
       return;
     }
     if (needsReparse) { needsReparse = false; browserDownload.textContent = messages().browser; browserDownload.setAttribute('aria-disabled', 'true'); void selection.recheck(); return; }
     if (browserDownload.getAttribute('aria-disabled') === 'true') return;
     cancelInspection();
-    const exportTask = { controller: new AbortController() };
+    const controller = new AbortController();
     const exportSelection = selection.current();
-    activeExport = exportTask;
+    activeExport = controller;
     browserDownload.classList.add('is-stoppable');
     browserDownload.textContent = messages().stop;
-    progress.start();
     try {
       const { platform, resolvedSource } = exportSelection;
       const image = selection.resolve();
-      const filename = archiveFilename(image.original, platform);
-      const result = await exportArchiveWithRetry({ image, platform, source: resolvedSource, label: filename, progress, signal: exportTask.controller.signal });
-      progress.complete({ filename: result.filename, size: result.archive.size });
+      await downloadImage({ image, platform, source: resolvedSource, progress, signal: controller.signal });
     } catch (error) {
       const current = selection.current();
       if (error?.code === 'PLATFORM_CHANGED' && current.image === exportSelection.image && current.source === exportSelection.source && current.platform === exportSelection.platform) {
         needsReparse = true; showCommandStatus('failedPlatforms');
       }
-      progress.fail(error, exportTask.controller.signal.aborted);
-      if (!exportTask.controller.signal.aborted) flash(lookupStatus.textContent);
+      progress.fail(error, controller.signal.aborted);
+      if (!controller.signal.aborted) flash(lookupStatus.textContent);
     } finally {
       activeExport = undefined;
       browserDownload.classList.remove('is-stoppable');
@@ -119,9 +120,12 @@ export const feature = {
   selection = createImageSelection({
     panel, locale, messages, flash, store: selectionStore,
     onLoading: () => { needsReparse = false; cancelInspection(); showCommandStatus('loadingPlatforms'); if (!activeExport) progress.clear(); },
-    onReady: () => {
+    onReady: manifest => {
+      platformDetails.clear();
+      singleManifestDetails = manifest?.config && Array.isArray(manifest.layers) && !Array.isArray(manifest.manifests)
+        ? { layers: manifest.layers.length, sizeBytes: inspectBlobs(manifest).total }
+        : undefined;
       buildDownload();
-      if (!activeExport && selection.current().platform) showInspection();
     },
     onError: (error) => {
       cancelInspection();
@@ -143,14 +147,7 @@ export const feature = {
   });
   selection.init();
   shareButton.addEventListener('click', () => shareSelection({ tab: 'download', selection, button: shareButton, messages, flash }));
-  selection.onPlatformChange(() => {
-    try {
-      buildDownload();
-      if (!selection.current().platform) { cancelInspection(); if (!activeExport) progress.clear(); return; }
-      if (activeExport) return;
-      showInspection();
-    } catch { /* wait for a valid name */ }
-  });
+  selection.onPlatformChange(buildDownload);
   const batch = initBatch({ panel, locale, messages, flash, selectionStore, sharedBatchHash, singleBusy: () => !!activeExport });
   return { setLanguage: (message) => {
     batch.setLanguage(message === feature.messages.en);

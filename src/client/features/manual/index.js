@@ -7,12 +7,12 @@ export const feature = {
     const search = panel.querySelector('#manual-search');
     const list = panel.querySelector('[data-manual-list]'), detail = panel.querySelector('[data-manual-detail]');
     const count = panel.querySelector('[data-manual-count]');
-    let commands = [], selected, state = 'idle', searchTimer, composing = false;
+    let commands = [], lastQuery, selected, selectedButton, state = 'idle', searchTimer, composing = false;
     const locale = () => document.documentElement.lang === 'en' ? 'en' : 'zh-CN';
     const node = (tag, text, className) => { const element = document.createElement(tag); if (text) element.textContent = text; if (className) element.className = className; return element; };
     const renderDetail = item => {
       detail.replaceChildren(); detail.hidden = !item;
-      if (!item) return;
+      if (!item) { detail.removeAttribute('aria-labelledby'); return; }
       const m = messages();
       const heading = node('h3', item.command); heading.id = 'manual-detail-title';
       detail.setAttribute('aria-labelledby', heading.id);
@@ -44,16 +44,33 @@ export const feature = {
         return;
       }
       const results = searchCommands(commands, search.value);
-      if (!results.some(item => item.id === selected)) selected = results[0]?.id;
+      if (lastQuery !== search.value || !results.includes(selected)) {
+        lastQuery = search.value;
+        selected = results[0];
+        list.scrollTop = detail.scrollTop = 0;
+      }
+      selectedButton = undefined;
       count.textContent = `${results.length} ${m.results}`;
-      list.replaceChildren();
+      const fragment = document.createDocumentFragment();
       results.forEach(item => {
-        const button = node('button', '', 'manual-command'); button.type = 'button'; button.setAttribute('aria-controls', 'manual-detail'); button.setAttribute('aria-pressed', String(item.id === selected));
+        const button = node('button', '', 'manual-command'); button.type = 'button'; button.setAttribute('aria-controls', 'manual-detail'); button.setAttribute('aria-pressed', String(item === selected));
         button.append(node('span', item.command), node('small', item.summary[locale()]));
-        button.addEventListener('click', () => { selected = item.id; list.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === button))); renderDetail(item); detail.scrollTop = 0; }); list.append(button);
+        if (item === selected) selectedButton = button;
+        button.addEventListener('click', () => {
+          if (selected !== item) {
+            selectedButton?.setAttribute('aria-pressed', 'false');
+            button.setAttribute('aria-pressed', 'true');
+            selectedButton = button;
+            selected = item;
+            renderDetail(item);
+          }
+          detail.scrollTop = 0;
+        });
+        fragment.append(button);
       });
-      if (!results.length) list.append(node('p', m.empty));
-      renderDetail(results.find(item => item.id === selected));
+      if (!results.length) fragment.append(node('p', m.empty));
+      list.replaceChildren(fragment);
+      renderDetail(selected);
     };
     const load = async () => {
       if (state === 'loading' || state === 'ready') return;

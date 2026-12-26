@@ -23,8 +23,8 @@
 | `src/api/app.ts` | 共用 Hono 应用，挂载业务路由并统一处理错误 |
 | `src/api/platforms/` | Cloudflare 与 EdgeOne 平台入口 |
 | `edge-functions/` | EdgeOne 的 `/api` 与 `/v2` 文件路由 |
-| `src/api/routes/` | 业务路由：install、images、download、registry、share、status；各目录 index.ts 注册子路由 |
-| `src/api/common/` | 跨业务复用能力，例如镜像源配置与选择、Registry 请求、镜像解析及 HTTP 适配 |
+| `src/api/routes/` | 业务路由：install、images、registry、status；各目录 index.ts 注册子路由 |
+| `src/api/common/` | 跨业务复用能力，例如镜像源配置与选择、Registry 请求及 HTTP 适配。镜像解析归属 `routes/images/resolve.ts` |
 | `src/common/` | 前端和 API 共同使用的纯逻辑，例如镜像引用解析与镜像归档命名 |
 | `public/` | 静态资源与托管配置 |
 | `scripts/` | 构建、发布标识和架构检查 |
@@ -47,7 +47,7 @@
 - 前后端都使用的纯逻辑放在 `src/common/`，由 `src/client/` 和 `src/api/` 共同依赖。`src/common/` 不依赖前端或 API 模块。仅在一侧复用的能力留在 `src/client/common/` 或 `src/api/common/`。
 - `edge-functions/` 只保留平台要求的文件路由重导出，不承载业务逻辑。
 
-`pnpm run check:architecture` 自动检查 API 与前端依赖边界（包括禁止功能模块跨目录互引、`common` 反向依赖业务或页面入口）；它不替代 TypeScript 和接口测试。
+`pnpm run check:architecture` 检查可静态识别的相对导入，禁止 API 与前端互引、`src/common/` 反向依赖两端、功能模块跨目录互引，以及各端 common 反向依赖业务或页面入口。运行时拼接的模块路径不在检查范围内，仍需 TypeScript 和接口测试。
 
 ## 主站与流程演示
 

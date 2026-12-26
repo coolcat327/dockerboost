@@ -51,3 +51,16 @@ test('backoff retains its concurrency slot and stop all cancels retry plus queue
   assert.equal(calls, 1);
   assert.equal(queue.busy, false);
 });
+
+test('waiting tasks preserve insertion order across cancellation, duplicate adds and requeue', async () => {
+  const started = [];
+  const queue = createBatchQueue(async job => { started.push(job); }, () => {}, 1);
+  const jobs = Array.from({ length: 100 }, (_, id) => ({ id }));
+  jobs.forEach(job => queue.add(job));
+  queue.stop(jobs[1]);
+  queue.add(jobs[1]);
+  jobs.forEach(job => queue.add(job));
+  await tick();
+  assert.deepEqual(started.map(job => job.id), [0, ...jobs.slice(2).map(job => job.id), 1]);
+  assert.equal(queue.busy, false);
+});

@@ -1,52 +1,61 @@
+import { copyText } from './clipboard.js';
+import { parsePastedPull } from './image-input.js';
+import { sourceIdPattern, splitImageReference, validPlatform } from '../../common/image-syntax.js';
+
 export const queueSharePrefix = '#download-batch?';
 export const installSharePrefix = '#install?';
 
+export const maxFragmentLength = 64 * 1024;
+
+function selectionParameters({ tab, image, source, platform }) {
+  if (!['pull', 'download'].includes(tab) || typeof image !== 'string' || image.length > 512
+    || typeof source !== 'string' || !sourceIdPattern.test(source)
+    || (platform !== '' && !validPlatform(platform))) return null;
+  let pasted;
+  try { pasted = parsePastedPull(image); } catch { return null; }
+  const name = pasted?.image ?? image.trim();
+  if (!splitImageReference(name)) return null;
+  return { tab, image: name, source, platform: platform || pasted?.platform || '' };
+}
+
+export function encodeSelection(state) {
+  const selection = selectionParameters(state);
+  if (!selection) return null;
+  const { tab, image, source, platform } = selection;
+  const readable = value => encodeURIComponent(value).replaceAll('%2F', '/').replaceAll('%3A', ':').replaceAll('%40', '@');
+  return `#${tab}?image=${readable(image)}&source=${source}&platform=${readable(platform)}`;
+}
+
 export function restoreSharedState(hash) {
-  const fragment = hash.startsWith('#') ? hash.slice(1) : hash;
-  const readable = /^(pull|download)\?(.+)$/.exec(fragment);
-  if (!readable) return null;
-  const params = new URLSearchParams(readable[2]);
-  const state = { tab: readable[1], image: params.get('image'), source: params.get('source'), platform: params.get('platform') };
-  if (typeof state.image !== 'string'
-    || !state.image.trim() || state.image.length > 512 || typeof state.source !== 'string'
-    || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(state.source) || typeof state.platform !== 'string'
-    || state.platform.length > 128 || (state.platform && !/^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?$/.test(state.platform))) return null;
-  return state;
+  const match = /^#?(pull|download)\?(.+)$/.exec(hash);
+  if (!match || hash.length > maxFragmentLength) return null;
+  const params = new URLSearchParams(match[2]);
+  if (params.size !== 3) return null;
+  return selectionParameters({ tab: match[1], image: params.get('image'), source: params.get('source'), platform: params.get('platform') });
 }
 
 export async function copyLink(url, messages) {
-  if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(url); return true; } catch { /* use the browser fallback */ }
-  }
-  const previousFocus = document.activeElement;
-  const field = document.createElement('textarea');
-  field.value = url;
-  field.setAttribute('readonly', '');
-  field.style.position = 'fixed';
-  field.style.opacity = '0';
-  document.body.append(field);
-  field.select();
-  let copied = false;
-  try { copied = document.execCommand('copy'); }
-  catch { /* show a selectable link below */ }
-  finally { field.remove(); previousFocus?.focus(); }
-  if (copied) return true;
+  if (await copyText(url)) return true;
   const manual = window.prompt(messages().shareCopyManually, url);
   if (manual === null) throw new Error(messages().shareCopyFailed);
   return false;
 }
 
+// Share only the current page and the intended fragment, never unrelated query parameters.
+export async function shareFragment(hash, messages, flash) {
+  const { origin, pathname = '/' } = window.location;
+  const copied = await copyLink(origin + pathname + hash, messages);
+  flash(copied ? messages().shareCopied : messages().shareGenerated);
+}
+
 export async function shareSelection({ tab, selection, button, messages, flash }) {
-  const { image, source, platform } = selection.current();
+  const { image, source, platform, platformIntent } = selection.current();
   if (!image.trim()) { flash(messages().shareNeedsImage); return; }
   button.disabled = true;
   try {
-    const params = new URLSearchParams({ tab, image, source, platform });
-    const response = await fetch(`/api/share?${params}`);
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || messages().shareFailed);
-    const copied = await copyLink(result.url, messages);
-    flash(copied ? messages().shareCopied : messages().shareGenerated);
+    const hash = encodeSelection({ tab, image, source, platform: platform || platformIntent || '' });
+    if (!hash) { flash(messages().shareFailed); return; }
+    await shareFragment(hash, messages, flash);
   } catch (error) {
     flash(error.message || messages().shareFailed);
   } finally { button.disabled = false; }

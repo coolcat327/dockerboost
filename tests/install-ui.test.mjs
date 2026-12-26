@@ -1,20 +1,44 @@
+import { MemoryDirectory } from './helpers/opfs.mjs';
 import { toolkit } from './docker-kit.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { feature } from '../src/client/features/install/index.js';
 import { encodeInstallShare, restoreInstallShare } from '../src/client/features/install/share.js';
 import { defaults } from '../src/client/features/install/docker/bundle.js';
-test('installation switches all labels and command hints without losing versions', async t => {
+
+function installPanel(t, labels = [], globals = {}) {
   const nodes = new Map();
-  function node() { return { selectedOptions:[{ textContent:'x86_64 / amd64' }], value:'', textContent:'', innerHTML:'', dataset:{}, listeners:{}, style:{}, classList:{ toggle() {} }, addEventListener(event,fn) { this.listeners[event]=fn; }, replaceChildren() { this.value=''; }, add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } }; }
-  const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector,node()); return nodes.get(selector); }, querySelectorAll() { return labels; } };
+  const node = () => ({
+    value: '', textContent: '', innerHTML: '', dataset: {}, style: {}, listeners: {}, classList: { toggle() {} },
+    get selectedOptions() { return [{ textContent: this.value === 'aarch64' ? 'aarch64 / arm64' : 'x86_64 / amd64' }]; },
+    addEventListener(event, fn) { this.listeners[event] = fn; },
+    replaceChildren(...options) { this.options = options; this.value = options[0]?.value || ''; },
+    setAttribute() {}, removeAttribute() {}, querySelector: node
+  });
+  const environment = {
+    Option: function(label, value) { this.value = value; },
+    window: { location: { origin: 'https://example.com' } },
+    ...globals
+  };
+  for (const [key, value] of Object.entries(environment)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key]);
+  }
+  return {
+    querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, node());
+      return nodes.get(selector);
+    },
+    querySelectorAll() { return labels; }
+  };
+}
+
+test('installation switches all labels and command hints without losing versions', async t => {
   const labels = ['online','offline','download','share','installHelp','cpu'].map(key => ({ dataset:{ installText:key } }));
+  const panel = installPanel(t, labels);
   panel.querySelector('#install-arch').value='x86_64';
-  const previousOption = globalThis.Option, previousWindow = globalThis.window;
-  t.after(() => { globalThis.Option = previousOption; globalThis.window = previousWindow; });
-  globalThis.Option = function(label,value) { this.value=value; };
-  globalThis.window = { location:{ origin:'https://example.com' } };
-  t.mock.method(globalThis,'fetch',async () => Response.json({ docker:['28.1.1'], compose:'5.8.1', composeVersions:['5.8.1', '2.40.3'] }));
+  t.mock.method(globalThis,'fetch',async () => Response.json({ docker:['28.1.1'], composeVersions:['5.8.1', '2.40.3'] }));
   const instance = feature.init({ panel });
   assert.equal(panel.querySelector('#install-download').disabled, true);
   assert.equal(panel.querySelector('[data-copy="install-command"]').disabled, true);
@@ -53,28 +77,17 @@ test('installation switches all labels and command hints without losing versions
 });
 
 test('Docker configuration share copies a local link and restores settings and the selected version', async t => {
-  const nodes = new Map();
-  const node = () => ({ value: '', selectedOptions: [{ textContent: 'aarch64 / arm64' }], dataset: {}, style: {}, listeners: {}, classList: { toggle() {} },
-    addEventListener(event, fn) { this.listeners[event] = fn; }, replaceChildren() { this.value = ''; },
-    add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } });
-  const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); }, querySelectorAll() { return []; } };
   const settings = { ...defaults, arch: 'aarch64', docker: '27.0.0', compose: '2.40.3', root: '/srv/docker', mirrors: 'https://mirror.example.com', size: '25m', count: '8', live: 'false' };
   const sharedInstallHash = encodeInstallShare('docker', settings);
   const copied = [], messages = [], history = [];
-  const globals = {
-    Option: function(label, value) { this.value = value; },
+  const panel = installPanel(t, [], {
     window: { location: { origin: 'https://example.com', pathname: '/tools', search: '?view=compact' }, history: { replaceState(...args) { history.push(args[2]); } } },
     navigator: { clipboard: { async writeText(url) { copied.push(url); } } }
-  };
-  for (const [key, value] of Object.entries(globals)) {
-    const original = Object.getOwnPropertyDescriptor(globalThis, key);
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-    t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key]);
-  }
+  });
   let catalogUnavailable = true;
   const requests = t.mock.method(globalThis, 'fetch', async () => catalogUnavailable
     ? Response.json({ error: 'Unavailable' }, { status: 503 })
-    : Response.json({ docker: ['28.1.1', '27.0.0'], compose: '5.8.1', composeVersions: ['5.8.1', '2.40.3'] }));
+    : Response.json({ docker: ['28.1.1', '27.0.0'], composeVersions: ['5.8.1', '2.40.3'] }));
   const instance = feature.init({ panel, sharedInstallHash, flash: message => messages.push(message) });
   instance.setLanguage(feature.messages.en);
   await new Promise(setImmediate);
@@ -100,16 +113,8 @@ test('Docker configuration share copies a local link and restores settings and t
 });
 
 test('installation can stop a pending request, clean its task and download again', async t => {
-  const nodes = new Map();
-  const node = () => ({ selectedOptions: [{ textContent: 'x86_64 / amd64' }], value: '', dataset: {}, style: {}, listeners: {}, classList: { toggle() {} },
-    addEventListener(event, fn) { this.listeners[event] = fn; }, replaceChildren() { this.value = ''; },
-    add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } });
-  const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); }, querySelectorAll() { return []; } };
+  const panel = installPanel(t);
   panel.querySelector('#install-arch').value = 'x86_64';
-  const previousOption = globalThis.Option, previousWindow = globalThis.window;
-  t.after(() => { globalThis.Option = previousOption; globalThis.window = previousWindow; });
-  globalThis.Option = function(label, value) { this.value = value; };
-  globalThis.window = { location: { origin: 'https://example.com' } };
   let removed = 0, requests = 0, pendingSignal, progressMode = false;
   const progressMessages = [];
   const job = { async getFileHandle() { return {
@@ -133,11 +138,17 @@ test('installation can stop a pending request, clean its task and download again
   });
   t.mock.method(globalThis, 'fetch', async (url, { signal } = {}) => {
     assert.notEqual(url, '/version.json', 'downloads use their embedded release version');
-    if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], compose: '2.35.1' });
+    if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], composeVersions: ['2.35.1'] });
     if (progressMode) {
       if (url.endsWith('/docker-toolkit.json')) return Response.json(toolkit);
       const size = url.includes('kind=docker') ? 1048576 : 2097152;
-      return new Response(new Uint8Array(size), { headers: { 'content-length': String(size) } });
+      const body = new ReadableStream({ async start(controller) {
+        // Both responses have headers, but the second body arrives after Docker completes.
+        if (url.includes('kind=compose')) await new Promise(setImmediate);
+        controller.enqueue(new Uint8Array(size));
+        controller.close();
+      } });
+      return new Response(body, { headers: { 'content-length': String(size) } });
     }
     requests++; pendingSignal = signal;
     return new Promise((resolve, reject) => {
@@ -173,19 +184,11 @@ test('installation can stop a pending request, clean its task and download again
 });
 
 test('catalog waits for architecture selection and refetches the same architecture without cache', async t => {
-  const nodes = new Map();
-  const node = () => ({ value: '', selectedOptions: [{ textContent: 'x86_64 / amd64' }], dataset: {}, style: {}, listeners: {}, classList: { toggle() {} },
-    addEventListener(event, fn) { this.listeners[event] = fn; }, replaceChildren() { this.value = ''; },
-    add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } });
-  const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); }, querySelectorAll() { return []; } };
-  const previousOption = globalThis.Option, previousWindow = globalThis.window;
-  t.after(() => { globalThis.Option = previousOption; globalThis.window = previousWindow; });
-  globalThis.Option = function(label, value) { this.value = value; };
-  globalThis.window = { location: { origin: 'https://example.com' } };
+  const panel = installPanel(t);
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     requests.push({ url, options });
-    return Response.json({ docker: ['28.1.1'], compose: '2.35.1' });
+    return Response.json({ docker: ['28.1.1'], composeVersions: ['2.35.1'] });
   });
   const instance = feature.init({ panel });
   instance.setLanguage(feature.messages.en);
@@ -205,22 +208,30 @@ test('catalog waits for architecture selection and refetches the same architectu
     assert.equal(panel.querySelector('#install-download').disabled, false);
     assert.match(panel.querySelector('#install-command').textContent, /'x86_64'/);
   }
+  const arch = panel.querySelector('#install-arch');
+  const late = Promise.withResolvers();
+  fetch.mock.mockImplementationOnce((url, { signal }) => {
+    late.signal = signal;
+    return late.promise;
+  });
+  arch.value = 'x86_64';
+  const pending = arch.listeners.change();
+  arch.value = 'aarch64';
+  await arch.listeners.change();
+  assert.ok(late.signal.aborted);
+  late.resolve(Response.json({ docker: ['27.0.0'], composeVersions: ['2.0.0'] }));
+  await pending;
+  assert.equal(panel.querySelector('#install-docker').value, '28.1.1');
+  assert.match(panel.querySelector('#install-command').textContent, /'aarch64'/);
 });
 
 test('browser bundle keeps every file under one folder with working relative checksums', async t => {
   const { spawnSync } = await import('node:child_process');
   const { createHash } = await import('node:crypto');
-  const nodes = new Map();
-  const node = () => ({ selectedOptions: [{ textContent: 'x86_64 / amd64' }], value: '', dataset: {}, style: {}, listeners: {}, classList: { toggle() {} },
-    addEventListener(event, fn) { this.listeners[event] = fn; }, replaceChildren() { this.value = ''; },
-    add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } });
-  const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); }, querySelectorAll() { return []; } };
+  const panel = installPanel(t, [], {
+    document: { body: { append() {} }, createElement() { return { click() {}, remove() {} }; } }
+  });
   panel.querySelector('#install-arch').value = 'x86_64';
-  const previous = { Option: globalThis.Option, window: globalThis.window, document: globalThis.document };
-  t.after(() => Object.assign(globalThis, previous));
-  globalThis.Option = function(label, value) { this.value = value; };
-  globalThis.window = { location: { origin: 'https://example.com' } };
-  globalThis.document = { body: { append() {} }, createElement() { return { click() {}, remove() {} }; } };
   const blobs = new Map();
   const job = { async getFileHandle(name) { return {
     async createWritable() {
@@ -242,7 +253,7 @@ test('browser bundle keeps every file under one folder with working relative che
   const timers = [];
   t.mock.method(globalThis, 'setTimeout', callback => { timers.push(callback); return 0; });
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], compose: '2.35.1' });
+    if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], composeVersions: ['2.35.1'] });
     if (url.endsWith('/docker-toolkit.json')) return Response.json(toolkit);
     const bytes = url.includes('kind=docker') ? new Uint8Array([1, 2, 3]) : new Uint8Array([4, 5]);
     return new Response(bytes, { headers: { 'content-length': String(bytes.length) } });
@@ -287,20 +298,12 @@ test('browser bundle keeps every file under one folder with working relative che
   for (const callback of timers) callback();
 });
 
-test('installation retries three times with clean tasks before exposing final failure', async t => {
-  const nodes = new Map();
-  const node = () => ({ value: '', selectedOptions: [{ textContent: 'x86_64 / amd64' }], dataset: {}, style: {}, listeners: {}, classList: { toggle() {} },
-    addEventListener(event, fn) { this.listeners[event] = fn; }, replaceChildren() { this.value = ''; },
-    add(option) { this.value ||= option.value; }, setAttribute() {}, removeAttribute() {}, querySelector() { return node(); } });
-  const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); }, querySelectorAll() { return []; } };
-  const previous = { Option: globalThis.Option, window: globalThis.window };
-  t.after(() => Object.assign(globalThis, previous));
-  globalThis.Option = function(label, value) { this.value = value; };
-  globalThis.window = { location: { origin: 'https://example.com' } };
-  let created = 0, cleaned = 0, plans = 0;
+for (const failure of ['toolkit', 'asset']) test('installation retries only the failed ' + failure, async t => {
+  const panel = installPanel(t);
+  let created = 0, cleaned = 0, plans = 0, assets = 0, completed = 0;
   const jobs = { async *entries() {}, async getDirectoryHandle() {
     assert.equal(created, cleaned, 'previous task must finish cleanup before retry');
-    created++; return {};
+    created++; return new MemoryDirectory();
   }, async removeEntry() { cleaned++; } };
   const root = { async *entries() {}, async getDirectoryHandle(name) {
     if (name === 'dockerboost-downloads') return jobs;
@@ -310,22 +313,61 @@ test('installation retries three times with clean tasks before exposing final fa
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { async getDirectory() { return root; } } });
   t.after(() => { if (storageDescriptor) Object.defineProperty(navigator, 'storage', storageDescriptor); else delete navigator.storage; });
   const delays = [];
-  t.mock.method(globalThis, 'setTimeout', (callback, delay) => { delays.push(delay); queueMicrotask(callback); return 0; });
+  const schedule = setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    if (delay === 30000) return schedule(callback, delay);
+    delays.push(delay); queueMicrotask(callback); return 0;
+  });
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], compose: '2.35.1' });
-    plans++;
-    throw new Error(`network error ${plans}`);
+    if (url.includes('/catalog')) return Response.json({ docker: ['28.1.1'], composeVersions: ['2.35.1'] });
+    if (url.endsWith('/docker-toolkit.json')) {
+      plans++;
+      if (failure === 'asset') return Response.json(toolkit);
+    } else if (url.includes('kind=docker')) {
+      completed++;
+      return new Response('Docker');
+    } else assets++;
+    throw new Error('network error ' + created);
   });
   feature.init({ panel });
   panel.querySelector('#install-arch').value = 'x86_64';
   await panel.querySelector('#install-arch').listeners.change();
   await new Promise(setImmediate);
   await panel.querySelector('#install-download').listeners.click();
-  assert.equal(plans, 4);
-  assert.equal(created, 4);
-  assert.equal(cleaned, 4);
-  assert.deepEqual(delays, [1000, 2000, 4000]);
+  assert.equal(plans, failure === 'asset' ? 1 : 4);
+  assert.equal(assets, failure === 'asset' ? 6 : 0);
+  assert.equal(completed, failure === 'asset' ? 1 : 0);
+  assert.equal(created, failure === 'asset' ? 1 : 4);
+  assert.equal(cleaned, created);
+  assert.deepEqual(delays, failure === 'asset' ? [1000, 2000, 4000, 8000, 8000] : [1000, 2000, 4000]);
   assert.equal(panel.querySelector('#install-status').textContent, '下载失败');
-  assert.equal(panel.querySelector('#install-detail').textContent, 'network error 4');
+  assert.equal(panel.querySelector('#install-detail').textContent, 'network error ' + created);
   assert.equal(panel.querySelector('#install-download').textContent, '下载');
+});
+
+test('refreshing the same architecture never substitutes a different Docker or Compose version', async t => {
+  const panel = installPanel(t);
+  const ui = feature.init({ panel });
+  ui.setLanguage(feature.messages.en);
+  const arch = panel.querySelector('#install-arch');
+  const docker = panel.querySelector('#install-docker'), compose = panel.querySelector('#install-compose');
+  const refresh = () => { arch.value = 'x86_64'; return arch.listeners.change(); };
+  const catalog = { docker: ['28.0.0', '27.0.0'], composeVersions: ['2.40.0', '2.35.0'] };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(catalog));
+  await refresh();
+  docker.value = '27.0.0';
+  compose.value = '2.35.0';
+  await refresh();
+  assert.equal(docker.value, '27.0.0');
+  assert.equal(compose.value, '2.35.0');
+  catalog.docker.pop();
+  await refresh();
+  assert.equal(docker.value, '');
+  assert.match(docker.options[0].textContent, /27\.0\.0/);
+  assert.equal(panel.querySelector('#install-download').disabled, true);
+  assert.equal(panel.querySelector('[data-copy="install-command"]').disabled, true);
+  catalog.docker.push('27.0.0');
+  await refresh();
+  assert.equal(docker.value, '27.0.0');
+  assert.equal(panel.querySelector('#install-download').disabled, false);
 });

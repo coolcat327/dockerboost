@@ -1,5 +1,6 @@
+import { validDockerVersion } from '../../../../common/install-versions.js';
 import { upstream } from '../upstream';
-import { composeHistory } from './compose-versions';
+import { composeHistory, newestFirst } from '../versions';
 
 const composeArch: Record<string, string> = { x86_64: 'x86_64', aarch64: 'aarch64', armhf: 'armv7', ppc64le: 'ppc64le', s390x: 's390x' };
 export const architectures = Object.keys(composeArch);
@@ -7,7 +8,6 @@ export const architectures = Object.keys(composeArch);
 const latestReleaseUrl = 'https://github.com/docker/compose/releases/latest';
 const homebrewFormulaUrl = 'https://formulae.brew.sh/api/formula/docker-compose.json';
 const tagVersionPattern = /^\/docker\/compose\/releases\/tag\/v(\d+\.\d+\.\d+)$/;
-const semverPattern = /^\d+\.\d+\.\d+$/;
 const cacheTtlMs = 30 * 60 * 1000;
 const retryCooldownMs = 5 * 60 * 1000;
 
@@ -45,7 +45,7 @@ async function probeHomebrewLatest(): Promise<string | null> {
   const response = await upstream(homebrewFormulaUrl, 'Homebrew Compose 源');
   const data = await response.json<{ versions?: { stable?: unknown } }>();
   const stable = typeof data?.versions?.stable === 'string' ? data.versions.stable.trim() : '';
-  return semverPattern.test(stable) ? stable : null;
+  return validDockerVersion(stable) ? stable : null;
 }
 
 async function probeLatestComposeVersion(): Promise<string> {
@@ -66,7 +66,7 @@ async function probeLatestComposeVersion(): Promise<string> {
   return fallback;
 }
 
-export async function latestComposeVersion(signal?: AbortSignal): Promise<string> {
+async function latestComposeVersion(signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   if (cachedVersion && Date.now() < cachedVersion.expiresAt) return cachedVersion.version;
   if (!inFlightProbe) {
@@ -81,5 +81,5 @@ export async function latestComposeVersion(signal?: AbortSignal): Promise<string
 
 export async function composeVersions(signal?: AbortSignal): Promise<string[]> {
   const latest = await latestComposeVersion(signal);
-  return [...new Set([latest, ...composeHistory])].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  return newestFirst([latest, ...composeHistory]);
 }

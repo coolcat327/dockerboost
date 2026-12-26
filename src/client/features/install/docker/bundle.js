@@ -1,7 +1,7 @@
 import { packingTime } from '../packing-time.js';
 import daemon from './offline/daemon.json' with { type: 'json' };
 
-export const logDrivers = ['json-file', 'local', 'journald', 'syslog', 'none'];
+const logDrivers = ['json-file', 'local', 'journald', 'syslog', 'none'];
 export const logDriversWithRotation = new Set(['json-file', 'local']);
 
 export const defaults = {

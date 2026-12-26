@@ -1,52 +1,56 @@
 import { parseDocument } from 'yaml';
-import { splitImageReference } from '../../common/image-syntax.js';
+import { splitImageReference, validPlatform } from '../../common/image-syntax.js';
 
-const maxInputBytes = 1024 * 1024;
+export const maxInputBytes = 1024 * 1024;
+export const candidateKey = ({ image, platform = '' }) => JSON.stringify([image, platform]);
+export const inputError = (message, zh) => Object.assign(new Error(message), { zh });
 
-function checkInputSize(text, message) {
-  if (text.length > maxInputBytes || new TextEncoder().encode(text).byteLength > maxInputBytes) throw new Error(message);
-}
-
-export function composeImages(text) {
-  checkInputSize(text, 'Compose exceeds 1 MiB');
-  const doc = parseDocument(text, { uniqueKeys: true });
-  if (doc.errors.length) throw new Error(doc.errors[0].message);
+function composeImages(text) {
+  const doc = parseDocument(text, { uniqueKeys: true, merge: true });
+  if (doc.errors.length) throw doc.errors[0];
   const value = doc.toJS({ maxAliasCount: 100 });
-  if (value && typeof value === 'object' && Object.hasOwn(value, 'include')) throw new Error('include is not supported; use docker compose config first');
-  if (!value || typeof value !== 'object' || !value.services || typeof value.services !== 'object' || Array.isArray(value.services)) throw new Error('Compose services must be a mapping');
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'include')) {
+    throw inputError('include is not supported; use docker compose config first', 'include 请先用 docker compose config 展开');
+  }
+  if (!value?.services || typeof value.services !== 'object' || Array.isArray(value.services)) {
+    throw inputError('Compose services must be a mapping', 'Compose 的 services 必须为映射');
+  }
   const images = new Map(), issues = [];
   for (const [service, definition] of Object.entries(value.services)) {
-    if (!definition || typeof definition !== 'object' || Array.isArray(definition)) { issues.push(`${service}: invalid service`); continue; }
-    if (definition.extends) { issues.push(`${service}: extends requires docker compose config`); continue; }
-    const { image, platform = '' } = definition;
-    if (typeof image !== 'string' || !image.trim()) { issues.push(`${service}: missing image (build is not executed)`); continue; }
-    if (typeof platform !== 'string' || image.includes('$') || platform.includes('$')) { issues.push(`${service}: unresolved variable or invalid platform`); continue; }
-    if (!splitImageReference(image) || (platform && !/^[-\w]+\/[-\w]+(?:\/[-\w]+)?$/.test(platform))) { issues.push(`${service}: invalid image or platform`); continue; }
-    const key = `${image}\n${platform}`;
-    if (!images.has(key)) images.set(key, { image, platform, services: [] });
-    images.get(key).services.push(service);
+    const report = (message, zh) => issues.push({ message: `${service}: ${message}`, zh: `${service}: ${zh}` });
+    if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
+      report('invalid service', '服务格式无效');
+      continue;
+    }
+    const { platform = '' } = definition;
+    const image = typeof definition.image === 'string' ? definition.image.trim() : '';
+    if (definition.extends) report('extends requires docker compose config', 'extends 请先用 docker compose config 展开');
+    else if (!image) report('missing image (build is not executed)', '未配置 image；不执行 build');
+    else if (typeof platform !== 'string' || image.includes('$') || platform.includes('$')) {
+      report('unresolved variable or invalid platform', '变量未展开或平台格式无效');
+    } else if (!splitImageReference(image) || (platform && !validPlatform(platform))) {
+      report('invalid image or platform', '镜像或平台格式无效');
+    } else {
+      const entry = { image, platform };
+      images.set(candidateKey(entry), entry);
+    }
   }
-  return { images: [...images.values()], issues };
-}
-
-export function imageList(text) {
-  checkInputSize(text, 'Input exceeds 1 MiB');
-  const images = new Map(), issues = [];
-  text.split(/\r?\n/).forEach((line, index) => {
-    const image = line.trim();
-    if (!image) return;
-    if (!splitImageReference(image)) { issues.push(`Line ${index + 1}: invalid image`); return; }
-    if (!images.has(image)) images.set(image, { image, platform: '' });
-  });
   return { images: [...images.values()], issues };
 }
 
 export function parseBatchImages(text) {
-  try { return composeImages(text); }
-  catch (error) {
-    // Do not turn malformed Compose keys into candidate image names.
-    if (/^\s*(?:["'](?:services|include)["']|services|include)\s*:(?:\s|$)/m.test(text)) throw error;
-    return imageList(text);
+  if (text.length > maxInputBytes || new TextEncoder().encode(text).byteLength > maxInputBytes) {
+    throw inputError('Input exceeds 1 MiB', '输入不能超过 1 MiB');
   }
-}
+  // Recognize block keys and flow mappings without interpreting image tags as YAML.
+  if (/^[ \t\uFEFF]*(?:["']?(?:services|include)["']?\s*:(?:\s|$)|\{|---(?:\s|$))/m.test(text)) return composeImages(text);
 
+  const images = new Set(), issues = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    const image = line.trim();
+    if (!image) return;
+    if (splitImageReference(image)) images.add(image);
+    else issues.push({ message: `Line ${index + 1}: invalid image`, zh: `第 ${index + 1} 行：镜像格式无效` });
+  });
+  return { images: Array.from(images, image => ({ image, platform: '' })), issues };
+}

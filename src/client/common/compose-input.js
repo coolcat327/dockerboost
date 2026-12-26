@@ -1,3 +1,5 @@
+import { inputError, maxInputBytes } from './batch-images.js';
+
 // Owns local input timing and file reads; parsing and task handling stay separate.
 export function bindComposeInput({ input, upload, onChange, onParse, onError, delay = 250 }) {
   let revision = 0, timer, composing = false;
@@ -11,10 +13,10 @@ export function bindComposeInput({ input, upload, onChange, onParse, onError, de
     invalidate();
     const current = revision;
     try {
-      if (files.length !== 1) throw new Error('Please choose one Compose YAML file');
+      if (files.length !== 1) throw inputError('Please choose one Compose YAML file', '请一次选择一个 Compose YAML 文件');
       const file = files[0];
-      if (!/\.(ya?ml|txt)$/i.test(file.name)) throw new Error('Choose a .yaml, .yml or .txt file');
-      if (file.size > 1024 * 1024) throw new Error('Compose exceeds 1 MiB');
+      if (!/\.(ya?ml|txt)$/i.test(file.name)) throw inputError('Choose a .yaml, .yml or .txt file', '请选择 .yaml、.yml 或 .txt 文件');
+      if (file.size > maxInputBytes) throw inputError('Compose exceeds 1 MiB', 'Compose 文件不能超过 1 MiB');
       const text = await file.text();
       if (current !== revision) return;
       input.value = text;

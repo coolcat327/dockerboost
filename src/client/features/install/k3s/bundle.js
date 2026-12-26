@@ -1,3 +1,4 @@
+import { validK3sRelease, validHelmRelease } from '../../../../common/install-versions.js';
 import { packingTime } from '../packing-time.js';
 import { downloadRequestUrl } from '../../../common/download-cache-policy.js';
 import { expandNodes } from './nodes.js';
@@ -40,12 +41,9 @@ export function terminalConfiguration(toolkit, options) {
   ]));
 }
 
-export const validRelease = value => typeof value === 'string' && /^v1\.\d+\.\d+\+k3s\d+$/.test(value);
-export const validHelmRelease = value => typeof value === 'string' && /^v4\.\d{1,3}\.\d{1,3}$/.test(value);
-
 export function bundlePlan(options) {
   const { arch, release, helm = 'none' } = options;
-  if (!['amd64', 'arm64'].includes(arch) || !validRelease(release)) throw new Error('Invalid K3s release');
+  if (!['amd64', 'arm64'].includes(arch) || !validK3sRelease(release)) throw new Error('Invalid K3s release');
   if (helm !== 'none' && !validHelmRelease(helm)) throw new Error('Invalid Helm release');
   const binary = arch === 'amd64' ? 'release/k3s' : 'release/k3s-arm64';
   const images = `release/k3s-airgap-images-${arch}.tar.zst`;
@@ -61,23 +59,7 @@ export function bundlePlan(options) {
     editable: ['cluster.conf', 'nodes.conf'],
     modes: { 'cluster.conf': 0o600 },
     assets: [asset('checksums', sums), asset('installer', 'release/install-official.sh'), asset('binary', binary), asset('images', images), ...helmAssets],
-    async verify(entries, hashes) {
-      const manifest = await entries.find(([name]) => name === sums)[1].text();
-      const expected = new Map(manifest.trim().split(/\r?\n/).map(line => {
-        const [hash, name] = line.split(/\s+/);
-        return [name, hash];
-      }));
-      for (const name of [binary, images]) {
-        if (!hashes.has(name) || hashes.get(name) !== expected.get(name.slice(name.lastIndexOf('/') + 1))) throw new Error(`SHA-256 mismatch: ${name}`);
-      }
-      if (helm !== 'none') {
-        const manifest = await entries.find(([name]) => name === helmSums)[1].text();
-        const [expected, name] = manifest.trim().split(/\s+/);
-        if (!/^[a-f0-9]{64}$/.test(expected) || name?.replace(/^\*/, '') !== helmArchive.split('/').pop() || hashes.get(helmArchive) !== expected) {
-          throw new Error(`SHA-256 mismatch: ${helmArchive}`);
-        }
-      }
-    }
+    checksums: { [sums]: [binary, images], ...(helm === 'none' ? {} : { [helmSums]: [helmArchive] }) }
   };
 }
 
@@ -96,5 +78,5 @@ export function createPlan(options, toolkit) {
       `nodes=${servers + agents}`, `servers=${servers}`, `agents=${agents}`, ''
     ].join('\n')
   };
-  return () => ({ ...plan, files });
+  return { ...plan, files };
 }

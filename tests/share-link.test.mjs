@@ -5,7 +5,7 @@ import { restoreSharedState } from '../src/client/common/share-link.js';
 const hashFor = (state) => `#${state.tab}?image=${encodeURIComponent(state.image)}&source=${encodeURIComponent(state.source)}&platform=${encodeURIComponent(state.platform)}`;
 
 test('readable shared hash restores tab, image, source, and platform', () => {
-  const state = { tab: 'download', image: '团队/nginx:测试', source: 'mirror-gcr', platform: 'linux/arm64/v8' };
+  const state = { tab: 'download', image: 'team/nginx:test', source: 'mirror-gcr', platform: 'linux/arm64/v8' };
   assert.deepEqual(restoreSharedState(hashFor(state)), state);
   assert.deepEqual(restoreSharedState('#download?image=nginx&source=auto&platform=linux/amd64'), {
     tab: 'download', image: 'nginx', source: 'auto', platform: 'linux/amd64'
@@ -14,7 +14,7 @@ test('readable shared hash restores tab, image, source, and platform', () => {
 
 test('share restore state accepts encoded docker input and platform values only within API bounds', () => {
   const state = { tab: 'pull', image: 'docker pull nginx:latest', source: 'custom-1', platform: 'linux/arm64/v8' };
-  assert.deepEqual(restoreSharedState(hashFor(state)), state);
+  assert.deepEqual(restoreSharedState(hashFor(state)), { ...state, image: 'nginx:latest' });
   assert.equal(restoreSharedState(hashFor({ ...state, platform: 'x'.repeat(129) })), null);
 });
 
@@ -56,4 +56,50 @@ test('legacy link copying restores focus after removing its temporary field', as
   });
   assert.equal(await copyLink('https://example.com/#download', () => ({})), true);
   assert.deepEqual(operations, ['select', 'copy', 'remove', 'focus']);
+});
+
+test('single-image shares are generated locally without sending the selection or leaking page parameters', async t => {
+  const { shareSelection } = await import('../src/client/common/share-link.js');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const copied = [], notices = [];
+  globalThis.window = { location: { origin: 'https://example.com', pathname: '/tools/', search: '?private=1' } };
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(url) { copied.push(url); } } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous); else delete globalThis.window;
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard); else delete navigator.clipboard;
+  });
+  t.mock.method(globalThis, 'fetch', () => assert.fail('sharing must not contact any API'));
+  const button = {};
+  const state = { image: 'ghcr.io/team/app:tag', source: 'auto', platform: 'linux/arm64/v8' };
+  const share = () => shareSelection({ tab: 'download', button, selection: { current: () => state },
+    messages: () => ({ shareCopied: 'copied', shareFailed: 'invalid' }), flash: text => notices.push(text) });
+  await share();
+  assert.equal(copied[0], 'https://example.com/tools/#download?image=ghcr.io/team/app:tag&source=auto&platform=linux/arm64/v8');
+  assert.deepEqual(restoreSharedState(new URL(copied[0]).hash), { tab: 'download', ...state });
+  state.platformIntent = 'linux/arm/v7';
+  state.platform = '';
+  await share();
+  assert.equal(restoreSharedState(new URL(copied[1]).hash).platform, 'linux/arm/v7');
+  state.source = 'auto/extra';
+  await share();
+  assert.equal(button.disabled, false);
+  assert.equal(copied.length, 2);
+  assert.deepEqual(notices, ['copied', 'copied', 'invalid']);
+});
+
+test('single image shares normalize valid commands and reject ambiguous input', async () => {
+  const { encodeSelection } = await import('../src/client/common/share-link.js');
+  const valid = { tab: 'pull', image: 'team/app:1', source: 'auto', platform: '' };
+  assert.deepEqual(restoreSharedState(encodeSelection(valid)), valid);
+  assert.equal(restoreSharedState(encodeSelection(valid) + '&image=other'), null);
+  assert.equal(restoreSharedState(encodeSelection(valid) + '&source=other'), null);
+  assert.deepEqual(restoreSharedState(hashFor({ ...valid, image: 'docker pull --platform linux/arm64 docker.io/team/app:1' })),
+    { ...valid, image: 'docker.io/team/app:1', platform: 'linux/arm64' });
+  assert.deepEqual(restoreSharedState(hashFor({ ...valid, image: 'docker pull --platform linux/arm64 team/app:1', platform: 'linux/amd64' })),
+    { ...valid, platform: 'linux/amd64' });
+  for (const patch of [{ image: 'docker pull team/app:1&more+text#fragment' }, { image: 'owner//app' }, { image: '团队/nginx:测试' }, { tab: 'setup' }, { image: ' ' }, { image: 'x'.repeat(513) }, { source: '' },
+    { source: 'auto/extra' }, { platform: 'linux' }, { platform: 'linux/arm64/v8/extra' }]) {
+    assert.equal(encodeSelection({ ...valid, ...patch }), null);
+  }
 });

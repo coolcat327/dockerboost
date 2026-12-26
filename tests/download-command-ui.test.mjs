@@ -6,19 +6,16 @@ const { outputFiles } = await build({
   entryPoints: [new URL('../src/client/features/download/index.js', import.meta.url).pathname],
   bundle: true, format: 'esm', write: false,
   plugins: [{ name: 'download-fixtures', setup(builder) {
-    builder.onResolve({ filter: /(?:terminal-commands|\/batch|export-archive|browser-download-task|transfer-progress|download-progress|image-reference|image-selection|share-link|download-retry)\.js$/ }, args => ({ path: args.path, namespace: 'fixture' }));
+    builder.onResolve({ filter: /(?:terminal-commands|\/batch|image-export-client|browser-download-task|download-progress|image-selection|share-link)\.js$/ }, args => ({ path: args.path, namespace: 'fixture' }));
     builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => {
       const fixtures = {
         'terminal-commands': 'export const batchCommands = entries => { globalThis.downloadTestCommands = entries; return "download command"; };',
         batch: 'export const initBatch = () => ({ setLanguage() {} });',
-        'export-archive': 'export const exportArchive = () => {}; export const exportArchiveWithRetry = (...args) => globalThis.downloadTestRetry?.(...args);',
+        'image-export-client': 'export const downloadImage = (...args) => globalThis.downloadTestRetry?.(...args);',
         'browser-download-task': 'export const clearDownloadCaches = async () => {};',
-        'transfer-progress': 'export const formatImageMetadata = () => "";',
         'download-progress': 'export const createDownloadProgress = () => globalThis.downloadTestProgress || ({ clear(){}, info(){}, start(){}, fail(){}, setLanguage(){} });',
-        'image-reference': 'export const archiveFilename = () => "image.tar";',
         'image-selection': 'export const createImageSelection = options => globalThis.downloadTestSelection(options);',
         'share-link': 'export const shareSelection = () => {};',
-        'download-retry': 'export const retryDownload = (...args) => globalThis.downloadTestRetry?.(...args);'
       };
       const key = Object.keys(fixtures).find(name => path.endsWith(`/${name}.js`));
       return { contents: fixtures[key] };
@@ -84,14 +81,14 @@ test('download command and inspection follow image resolution state', async t =>
   const nodes = new Map();
   const node = () => ({ textContent: '', disabled: false, attributes: {}, classList: { remove() {}, add() {} }, addEventListener() {}, querySelector() { return node(); }, setAttribute(k, v) { this.attributes[k] = v; }, removeAttribute(k) { delete this.attributes[k]; } });
   const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); } };
-  let options, platform = '', platformUnsupported = false, requests = 0;
+  let options, changed, platform = '', platformUnsupported = false, requests = 0;
   const old = { selection: globalThis.downloadTestSelection, commands: globalThis.downloadTestCommands, window: globalThis.window, fetch: globalThis.fetch };
   t.after(() => { for (const [key, value] of Object.entries({ downloadTestSelection: old.selection, downloadTestCommands: old.commands, window: old.window, fetch: old.fetch })) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
   globalThis.window = { location: { origin: 'https://example.com' } };
   globalThis.fetch = async () => { requests++; return Response.json({}); };
   globalThis.downloadTestSelection = value => {
     options = value;
-    return { init() { options.onReset(); }, current: () => ({ image: 'nginx', platform, platformUnsupported, resolvedSource: 'auto' }), resolve: () => ({ upstream: 'library/nginx@sha256:abc', original: 'nginx:stable@sha256:abc' }), onPlatformChange() {}, setLanguage() {} };
+    return { init() { options.onReset(); }, current: () => ({ image: 'nginx', platform, platformUnsupported, resolvedSource: 'auto' }), resolve: () => ({ upstream: 'library/nginx@sha256:abc', original: 'nginx:stable@sha256:abc' }), onPlatformChange(fn) { changed = fn; }, setLanguage() {} };
   };
   const { feature } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
   let lang = { waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', failedPlatforms: 'Failed', noPlatforms: 'None' };
@@ -109,5 +106,18 @@ test('download command and inspection follow image resolution state', async t =>
   platform = 'linux/amd64'; options.onReady();
   assert.equal(command.textContent, 'download command'); assert.equal(copy.disabled, false); assert.equal(requests, 1);
   assert.equal(globalThis.downloadTestCommands[0].image, 'nginx:stable@sha256:abc');
+  await new Promise(setImmediate);
+  platform = 'linux/arm64';
+  changed();
+  assert.equal(requests, 2);
+  await new Promise(setImmediate);
+  platform = 'linux/amd64';
+  changed();
+  assert.equal(requests, 2, 'returning to an inspected platform reuses its metadata');
+  options.onReady();
+  assert.equal(requests, 3, 'a new resolution invalidates platform details');
+  const blob = { digest: 'sha256:' + 'a'.repeat(64), size: 20 };
+  options.onReady({ config: blob, layers: [blob, blob] });
+  assert.equal(requests, 3, 'single-platform manifests already carry all the required details');
   options.onReset(); assert.equal(copy.disabled, true); assert.equal(command.textContent, '等待');
 });

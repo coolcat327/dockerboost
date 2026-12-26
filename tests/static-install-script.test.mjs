@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-test('static installer helper downloads the static toolkit and produces a verifiable bundle', async () => {
+test('static installer resumes an interrupted download and produces a verifiable bundle', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dockerboost-static-install-'));
   try {
     await mkdir(join(dir, 'bin'));
@@ -14,6 +14,10 @@ test('static installer helper downloads the static toolkit and produces a verifi
 const fs = require('node:fs'); const a=process.argv.slice(2), out=a[a.indexOf('-o')+1], url=a.at(-1);
 fs.appendFileSync(process.env.LOG, JSON.stringify(a)+'\\n');
 if (url.endsWith('/docker-toolkit.json')) fs.writeFileSync(out, JSON.stringify(${JSON.stringify(toolkit)}));
+else if (a.includes('kind=docker') && !fs.existsSync(out)) {
+  fs.writeFileSync(out, 'as');
+  process.exit(18);
+} else if (a.includes('-C')) fs.appendFileSync(out, 'set');
 else fs.writeFileSync(out,'asset');
 `, {mode: 0o755});
     const helper = join(dir, '.download-docker.sh');
@@ -28,7 +32,13 @@ else fs.writeFileSync(out,'asset');
     assert.match(await readFile(join(dir,name,'dist-info.txt'),'utf8'), /source=terminal\npacked_at=.+\+08:00\ntimezone=.+/);
     const requests = (await readFile(join(dir,'log'),'utf8')).trim().split('\n').map(JSON.parse);
     assert.ok(requests.every(args => !args.at(-1).includes('/script')));
-    assert.ok(requests.filter(args => args.at(-1).endsWith('/asset')).every(args => args.includes('-fsSL') && args.includes('--retry')));
+    const assets = requests.filter(args => args.at(-1).endsWith('/asset'));
+    assert.ok(assets.every(args => args.includes('-fsSL')));
+    const docker = assets.filter(args => args.includes('kind=docker'));
+    assert.equal(docker.length, 2);
+    assert.ok(!docker[0].includes('-C'));
+    assert.ok(docker[1].some((arg, i) => arg === '-C' && docker[1][i + 1] === '-'));
+    assert.equal(await readFile(join(dir, name, 'docker-28.1.1.tgz'), 'utf8'), 'asset');
     assert.match(result.stdout, /Downloading: docker-28\.1\.1\.tgz/);
     assert.match(result.stdout, /Downloaded: docker-compose/);
     assert.match(result.stdout, /Creating bundle/);

@@ -1,3 +1,4 @@
+import { copyText } from './common/clipboard.js';
 import { features } from './features/index.js';
 import { initPageMotion } from './page-motion.js';
 import { createLanguage } from './common/language.js';
@@ -26,7 +27,10 @@ const registrations = features.map((feature) => {
   if (!tab || !panel) throw new Error(`缺少 ${feature.id} 标签或面板`);
   if (feature.selectionGroup && !selectionGroups.has(feature.selectionGroup)) {
     const store = createSelectionStore();
-    if (feature.selectionGroup === 'image' && sharedState) store.update({ ...sharedState, platformIntent: sharedState.platform });
+    if (feature.selectionGroup === 'image' && sharedState) {
+      const { image, source, platform } = sharedState;
+      store.update({ image, source, platform, platformIntent: platform });
+    }
     selectionGroups.set(feature.selectionGroup, store);
   }
   const selectionStore = selectionGroups.get(feature.selectionGroup);
@@ -145,7 +149,7 @@ document.addEventListener('click', async (event) => {
     button.classList.remove('is-copied');
     const text = () => target instanceof HTMLTextAreaElement ? target.value : target.innerText;
     const copied = text();
-    await navigator.clipboard.writeText(copied);
+    if (!await copyText(copied)) throw new Error('Copy failed');
     if (!button.isConnected || !target.isConnected || text() !== copied) {
       flash(document.documentElement.lang === 'en' ? 'Content changed. Copy it again.' : '内容已变化，请重新复制');
       return;

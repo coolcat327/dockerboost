@@ -84,8 +84,6 @@ export function createDownloadProgress({ row, status, detail, metrics, track, fi
       render();
     },
     update({ phase, completed = 0, total = 0, name, retryingLayers = 0 } = {}) {
-      // Worker "done" means the archive is ready, not that save handoff succeeded.
-      if (phase === 'done') phase = 'handoff';
       if (!activePhases.has(phase)) return;
       const previousPhase = state.phase;
       const metadataChanged = (name !== undefined && name !== state.name) || total !== state.total || (retryingLayers > 0) !== ((state.retryingLayers || 0) > 0);

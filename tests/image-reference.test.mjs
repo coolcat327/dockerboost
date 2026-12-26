@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { archiveFilename, imageReference } from '../src/client/common/image-reference.js';
+import { archiveFilename } from '../src/common/archive-filename.js';
+import { imageReference } from '../src/client/common/image-reference.js';
 
 const context = { mirrorHost: 'docker.example', acceleratedSource: 'mirror-gcr', sources: [
   { id: 'mirror-gcr', label: 'mirror.gcr.io', host: 'mirror.gcr.io', naming: 'docker-hub', requiresNamespace: false },
@@ -41,13 +42,20 @@ test('uses configured repository rules for a newly added source', () => {
 
 test('qualified registry hosts select their source and reject conflicting selectors', () => {
   const hub = imageReference('docker.io/nginx:latest', { ...context, source: 'auto' });
-  assert.equal(hub.source, 'mirror-gcr');
+  assert.equal(hub.source, 'auto');
   assert.equal(hub.repository, 'library/nginx');
   const ghcr = imageReference('ghcr.io/team/app:1', { ...context, source: 'auto', acceleratedSource: 'ghcr' });
   assert.equal(ghcr.source, 'ghcr');
   assert.equal(ghcr.repository, 'team/app');
   assert.throws(() => imageReference('ghcr.io/team/app:1', { ...context, source: 'k8s' }), /不一致/);
-  assert.throws(() => imageReference('docker.io/nginx', { ...context, source: 'k8s' }), /不一致/);
+  const manual = imageReference('docker.io/nginx', { ...context, source: 'k8s', acceleratedSource: 'k8s' });
+  assert.equal(manual.source, 'k8s');
+  assert.equal(manual.original, 'docker.io/nginx:latest');
+  assert.equal(manual.repository, 'nginx');
+  const fallback = imageReference('unknown.example/team/app:1', { ...context, source: 'auto' });
+  assert.equal(fallback.source, 'auto');
+  assert.equal(fallback.repository, 'team/app');
+  assert.equal(fallback.original, 'unknown.example/team/app:1');
 });
 
 test('rejects incomplete references and invalid repository path segments', () => {

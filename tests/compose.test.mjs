@@ -1,28 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeImages, imageList, parseBatchImages } from '../src/client/common/batch-images.js';
+import { parseBatchImages } from '../src/client/common/batch-images.js';
 import { batchCommands } from '../src/client/features/download/terminal-commands.js';
 import { spawnSync } from 'node:child_process';
 
 test('Compose groups services by image and platform, supports YAML aliases', () => {
-  const result = composeImages('services:\n  web: &web\n    image: nginx:1.27\n  proxy: *web\n  arm:\n    image: nginx:1.27\n    platform: linux/arm64');
+  const result = parseBatchImages('services:\n  web: &web\n    image: nginx:1.27\n  proxy: *web\n  arm:\n    image: nginx:1.27\n    platform: linux/arm64');
   assert.equal(result.images.length, 2);
-  assert.deepEqual(result.images[0].services, ['web', 'proxy']);
+  assert.deepEqual(result.images[0], { image: 'nginx:1.27', platform: '' });
   assert.equal(result.images[1].platform, 'linux/arm64');
 });
 test('Compose reports unresolved, build-only and extended services without losing valid ones', () => {
-  const result = composeImages('services:\n  a:\n    image: redis:7\n  b:\n    image: ${IMAGE}\n  c:\n    build: .\n  d:\n    extends: other');
+  const result = parseBatchImages('services:\n  a:\n    image: redis:7\n  b:\n    image: ${IMAGE}\n  c:\n    build: .\n  d:\n    extends: other');
   assert.equal(result.images.length, 1);
   assert.equal(result.issues.length, 3);
 });
 test('Compose rejects malformed input, duplicate keys, include and invalid services', () => {
-  for (const value of ['services: [a]', 'services: hello', 'services: {}\ninclude: other.yml', 'services:\n  a: {}\n  a: {}', 'services: [', 'x'.repeat(1024 * 1024 + 1)]) assert.throws(() => composeImages(value));
-  assert.equal(composeImages('services:\n  a:\n    image: "nginx; touch bad"').issues.length, 1);
+  for (const value of ['services: [a]', 'services: hello', 'services: {}\ninclude: other.yml', 'services:\n  a: {}\n  a: {}', 'services: [', 'x'.repeat(1024 * 1024 + 1)]) assert.throws(() => parseBatchImages(value));
+  assert.equal(parseBatchImages('services:\n  a:\n    image: "nginx; touch bad"').issues.length, 1);
 });
 test('Compose preserves digest references and reports malformed platforms', () => {
   const digest = 'sha256:' + 'a'.repeat(64);
-  assert.equal(composeImages(`services:\n  a:\n    image: redis@${digest}`).images[0].image, `redis@${digest}`);
-  assert.equal(composeImages('services:\n  a:\n    image: nginx\n    platform: 42').issues.length, 1);
+  assert.equal(parseBatchImages(`services:\n  a:\n    image: redis@${digest}`).images[0].image, `redis@${digest}`);
+  assert.equal(parseBatchImages('services:\n  a:\n    image: nginx\n    platform: 42').issues.length, 1);
 });
 test('batch terminal command fetches one helper and lists deduplicated image parameters', () => {
   const entry = { image: 'nginx:latest', platform: 'linux/amd64' };
@@ -41,25 +41,23 @@ test('batch input accepts Compose and deduplicated image lists', () => {
   assert.equal(parseBatchImages('services:\n  web:\n    image: nginx:latest').images[0].image, 'nginx:latest');
   const result = parseBatchImages(' nginx:latest \r\nredis:7\n\nnginx:latest\nbad image');
   assert.deepEqual(result.images.map(item => item.image), ['nginx:latest', 'redis:7']);
-  assert.deepEqual(result.issues, ['Line 5: invalid image']);
-  assert.throws(() => imageList('x'.repeat(1024 * 1024 + 1)));
+  assert.deepEqual(result.issues.map(issue => issue.message), ['Line 5: invalid image']);
+  assert.throws(() => parseBatchImages('x'.repeat(1024 * 1024 + 1)));
 });
 
 test('batch input reports incomplete image references instead of adding them', () => {
-  const list = imageList('nginx:latest\nnginx:\nowner//image\nredis@sha256:abc\nowner/../image');
+  const list = parseBatchImages('nginx:latest\nnginx:\nowner//image\nredis@sha256:abc\nowner/../image');
   assert.deepEqual(list.images.map(item => item.image), ['nginx:latest', 'redis@sha256:abc']);
-  assert.deepEqual(list.issues, ['Line 2: invalid image', 'Line 3: invalid image', 'Line 5: invalid image']);
-  const compose = composeImages('services:\n  good:\n    image: nginx:latest\n  bad:\n    image: "nginx:"');
+  assert.deepEqual(list.issues.map(issue => issue.message), ['Line 2: invalid image', 'Line 3: invalid image', 'Line 5: invalid image']);
+  const compose = parseBatchImages('services:\n  good:\n    image: nginx:latest\n  bad:\n    image: "nginx:"');
   assert.deepEqual(compose.images.map(item => item.image), ['nginx:latest']);
-  assert.deepEqual(compose.issues, ['bad: invalid image or platform']);
+  assert.deepEqual(compose.issues.map(issue => issue.message), ['bad: invalid image or platform']);
 });
 
 test('batch input enforces the 1 MiB limit in UTF-8 bytes', () => {
   const multibyte = '界'.repeat(350000);
-  for (const parse of [composeImages, imageList, parseBatchImages]) {
-    assert.throws(() => parse(multibyte), /exceeds 1 MiB/);
-  }
-  assert.equal(imageList('界'.repeat(300000)).issues.length, 1);
+  assert.throws(() => parseBatchImages(multibyte), /exceeds 1 MiB/);
+  assert.equal(parseBatchImages('界'.repeat(300000)).issues.length, 1);
 });
 
 
@@ -79,4 +77,45 @@ test('include-only configurations report the include limitation', () => {
   for (const input of ['include: other.yml', 'include: []\nservices: {}', 'include: null\nservices: {}']) {
     assert.throws(() => parseBatchImages(input), /include is not supported/);
   }
+});
+
+test('flow mappings and JSON are parsed as Compose and localized errors preserve service names', () => {
+  for (const text of ['{services: {web: {image: nginx}}}', '{"services":{"web":{"image":"nginx"}}}']) {
+    assert.deepEqual(parseBatchImages(text).images, [{ image: 'nginx', platform: '' }]);
+  }
+  const { issues } = parseBatchImages('services:\n  "invalid service": {}');
+  assert.equal(issues[0].zh, 'invalid service: 未配置 image；不执行 build');
+  assert.equal(parseBatchImages('bad image').issues[0].zh, '第 1 行：镜像格式无效');
+});
+
+test('Compose merge keys inherit image and platform and allow service-level overrides', () => {
+  const result = parseBatchImages(`x-defaults: &base
+  image: docker.io/redis:7
+  platform: linux/arm64/v8
+services:
+  main:
+    <<: *base
+  copy:
+    <<: *base
+  alt:
+    <<: *base
+    image: alternate.example:5443/team/redis:7
+    platform: linux/amd64
+  invalid:
+    <<: *base
+    platform: linux/..
+`);
+  assert.deepEqual(result.images, [
+    { image: 'docker.io/redis:7', platform: 'linux/arm64/v8' },
+    { image: 'alternate.example:5443/team/redis:7', platform: 'linux/amd64' }
+  ]);
+  assert.equal(result.issues.length, 1);
+  assert.match(result.issues[0].message, /^invalid:/);
+});
+
+test('malformed tags, paths and ambiguous digests are not queued', () => {
+  const malformed = ['-bad', 'app:-tag', 'app:one:two', 'app@sha256:abc@sha256:def', 'app@latest', 'host:port/team/app', 'repo/.../app'];
+  const { images, issues } = parseBatchImages(malformed.join('\n'));
+  assert.equal(images.length, 0);
+  assert.equal(issues.length, malformed.length);
 });

@@ -1,114 +1,148 @@
-import composerize from 'composerize';
-import decomposerize from 'decomposerize';
 import { parse, stringify } from 'yaml';
 import shell from 'shell-quote';
+import { splitImageReference } from '../../../common/image-syntax.js';
+import { shellQuote } from '../../common/shell-quote.js';
+import { appendOption, fail, fields, literal, mapping, options, parseMount, repeated, switches } from './options.js';
 
 export const inputLimit = 64 * 1024;
-const mapping = value => value && typeof value === 'object' && !Array.isArray(value);
-const fail = code => { throw new Error(code); };
-const tokenize = input => {
-  // shell-quote accepts unterminated quotes; reject them before parsing.
-  let quote = '', escaped = false;
-  for (const character of input) {
-    if (escaped) { escaped = false; continue; }
-    if (character === '\\' && quote !== "'") { escaped = true; continue; }
-    if (quote) { if (character === quote) quote = ''; }
-    else if (character === "'" || character === '"') quote = character;
+
+// shell-quote accepts unfinished quotes and expands variables. Protect literal dollars
+// before tokenization and only join lines where the shell would consume the backslash.
+function tokenize(input) {
+  const source = input.trim().replaceAll('\r\n', '\n');
+  let quote = '', line = '';
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\' && quote !== "'") {
+      if (++i === source.length) fail('shell');
+      if (source[i] !== '\n') line += ch + source[i];
+      continue;
+    }
+    if (ch === '\n' && !quote) fail('run');
+    if (quote !== "'") {
+      if (ch === '`' || (ch === '$' && source[i + 1] === '(')) fail('shell');
+      if (ch === '$') line += '\\';
+    }
+    if (quote === ch) quote = '';
+    else if (!quote && (ch === "'" || ch === '"')) quote = ch;
+    line += ch;
   }
-  if (quote || escaped) fail('shell');
-  const tokens = shell.parse(input, key => `$${key}`);
+  if (quote || line.includes('\0')) fail('shell');
+  const tokens = shell.parse(line);
   if (tokens.some(token => typeof token !== 'string')) fail('shell');
   return tokens;
-};
-const quoteTokens = tokens => tokens.map(token => /^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : `'${token.replaceAll("'", "'\\''")}'`).join(' ');
-const commandArgs = command => Array.isArray(command) ? command.map(String) : command ? tokenize(String(command)) : [];
-
-// Protect literal characters from the upstream libraries' lossy shell quoting.
-// Separators (=, :, ,) stay intact for environment, mounts, and port mappings.
-function literalCodec(input) {
-  let marker = 'DockerBoostLiteral';
-  while (input.includes(marker)) marker += 'X';
-  const literals = [];
-  const map = (value, transform) => typeof value === 'string' ? transform(value) : Array.isArray(value) ? value.map(item => map(item, transform)) : mapping(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [transform(key), map(item, transform)])) : value;
-  return {
-    encode: value => map(value, text => text.replace(/[^A-Za-z0-9_./:@%+=,-]/g, character => {
-      const replacement = `${marker}${literals.length}End`;
-      literals.push(character); return replacement;
-    })),
-    decode: value => map(value, text => text.replace(new RegExp(`${marker}(\\d+)End`, 'g'), (_, index) => literals[Number(index)]))
-  };
 }
 
-// Keep generated services easy to scan while retaining unfamiliar fields and their order.
-const serviceFieldOrder = [
-  'image', 'container_name', 'hostname', 'restart', 'init', 'user', 'working_dir',
-  'entrypoint', 'command', 'environment', 'env_file', 'ports', 'expose',
-  'volumes', 'network_mode', 'networks', 'depends_on', 'healthcheck',
-  'labels', 'logging', 'deploy'
-];
-const orderServiceFields = service => {
-  const ordered = {};
-  for (const key of serviceFieldOrder) if (Object.hasOwn(service, key)) ordered[key] = service[key];
-  for (const [key, value] of Object.entries(service)) if (!Object.hasOwn(ordered, key)) ordered[key] = value;
-  return ordered;
-};
+const lifecycle = new Set(['-d', '--detach', '--rm']);
+const escape = token => token.replaceAll('$', () => '$$');
+
+function toCompose(input, warnings) {
+  const tokens = tokenize(input);
+  let i = tokens[1] === 'container' ? 2 : 1;
+  if (tokens[0] !== 'docker' || tokens[i++] !== 'run') fail('run');
+  const values = {}, notes = [];
+  while (tokens[i]?.startsWith('-')) {
+    const token = tokens[i++];
+    if (token === '--') break;
+    const [, flag, inline] = token.match(/^(--[^=]+|-.)=?(.*)$/s) || [];
+    if (!flag) fail('run');
+    const field = fields.get(flag);
+    const attached = token !== flag;
+    if (lifecycle.has(flag) || switches.has(field)) {
+      const grouped = flag.length === 2 && attached && !token.startsWith(flag + '=');
+      if (grouped) tokens[--i] = '-' + inline;
+      else if (attached && !['true', 'false'].includes(inline)) fail('result');
+      if (field) values[field] = inline !== 'false';
+      else warnings.add('lifecycle');
+      continue;
+    }
+    if (!field) {
+      // Without an explicit value we cannot tell an option argument from the image.
+      if (!attached) fail('option');
+      notes.push('# ' + JSON.stringify(token));
+      warnings.add('options');
+      continue;
+    }
+    const raw = attached ? inline : tokens[i++];
+    if (raw === undefined) fail('image');
+    const value = escape(raw);
+    if (field === 'network_mode' && values.network_mode) fail('option');
+    if (repeated.has(field)) (values[field] ??= []).push(flag === '--mount' ? parseMount(value) : value);
+    else values[field] = field === 'entrypoint' ? (value ? [value] : []) : value;
+  }
+  const image = tokens[i++], ref = splitImageReference(image);
+  if (!ref) fail('image');
+  const name = ref.repository.split('/').at(-1);
+  const service = { image }, doc = { services: { [name]: service } };
+  if (values.network_mode === 'host') {
+    delete values.ports;
+    warnings.add('host');
+  } else if (values.network_mode && !/^(bridge|none|container:.+)$/.test(values.network_mode)) {
+    const network = values.network_mode;
+    doc.networks = { [network]: { external: true } };
+    service.networks = [network];
+    delete values.network_mode;
+  }
+  for (const mount of values.volumes || []) {
+    const source = typeof mount === 'string' ? mount.split(':')[0] : mount.type === 'volume' && mount.source;
+    if (source && /^[\w.-]+$/.test(source) && source !== '.' && source !== '..') {
+      (doc.volumes ??= Object.create(null))[source] = { external: true };
+    }
+  }
+  for (const [key] of options) if (key in values) service[key] = values[key];
+  if (values.entrypoint) service.entrypoint = values.entrypoint;
+  if (tokens.length > i) {
+    service.command = tokens.slice(i).map(escape);
+    warnings.add('command');
+  }
+  if (input.includes('$')) warnings.add('variablesRun');
+  if (doc.volumes || doc.networks) warnings.add('external');
+  return [...notes, stringify(doc)].join('\n');
+}
+
+const args = value => value == null ? [] : Array.isArray(value) ? value.map(literal) : tokenize(literal(value));
+const runFlags = new Map(options.map(([field, flag]) => [field, flag]));
+const special = new Set(['image', 'networks', 'command', 'entrypoint']);
+const quote = token => /^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : shellQuote(token);
+
+function toRun(input, warnings) {
+  const doc = parse(input, { merge: true, maxAliasCount: 50 });
+  if (!mapping(doc?.services)) fail('compose');
+  const services = Object.values(doc.services);
+  if (!services.length) fail('compose');
+  if (services.length > 100) fail('services');
+  if (doc.networks || doc.volumes || doc.name) warnings.add('external');
+  const commands = [];
+  for (const service of services) {
+    if (typeof service?.image !== 'string' || !splitImageReference(literal(service.image))) fail('image');
+    const tokens = ['docker', 'run', '-d'];
+    for (const [field, value] of Object.entries(service)) {
+      if (value == null || special.has(field) || field.startsWith('x-')) continue;
+      const flag = runFlags.get(field);
+      if (!flag) { warnings.add('orchestration'); continue; }
+      if (field === 'ports' && service.network_mode === 'host') { warnings.add('host'); continue; }
+      appendOption(tokens, field, flag, value);
+    }
+    if (service.networks) {
+      if (service.network_mode || !(Array.isArray(service.networks) || mapping(service.networks))) fail('result');
+      const networks = Array.isArray(service.networks) ? service.networks : Object.keys(service.networks);
+      for (const network of networks) tokens.push('--network', literal(doc.networks?.[network]?.name ?? network));
+      warnings.add('external');
+    }
+    const entry = args(service.entrypoint);
+    if (service.entrypoint != null) tokens.push('--entrypoint', entry[0] ?? '');
+    tokens.push(service.image, ...entry.slice(1), ...args(service.command));
+    commands.push(tokens.map(quote).join(' '));
+  }
+  warnings.add('review');
+  return commands.join('\n\n');
+}
 
 export function convert(input, direction) {
   if (!input.trim()) fail('empty');
-  if (new TextEncoder().encode(input).length > inputLimit) fail('size');
-  const warnings = [];
-  if (direction === 'run-to-compose') {
-    const source = input.trim().replace(/\\\r?\n/g, ' ');
-    const tokens = tokenize(source);
-    const prefix = tokens[0] === 'docker' && (tokens[1] === 'run' ? 2 : tokens[1] === 'container' && tokens[2] === 'run' ? 3 : 0);
-    if (!prefix || /\n\s*(?:docker|sudo)\s/.test(source)) fail('run');
-    const codec = literalCodec(input);
-    const converted = composerize(codec.encode(tokens).join(' '), null, 'latest', 2);
-    const parsed = parse(converted);
-    const doc = codec.decode(parsed);
-    const service = Object.values(doc?.services || {})[0];
-    if (!service?.image || service.image === '!!!invalid!!!') fail('image');
-    // Preserve the shell argument boundaries that the upstream string command loses.
-    const imageIndex = tokens.length - commandArgs(Object.values(parsed.services)[0].command).length - 1;
-    if (imageIndex < prefix || tokens[imageIndex] !== service.image) fail('image');
-    if (tokens.length > imageIndex + 1) service.command = tokens.slice(imageIndex + 1);
-    if (service.command) warnings.push('command');
-    const escapeDollars = value => typeof value === 'string' ? value.replaceAll('$', () => '$$') : Array.isArray(value) ? value.map(escapeDollars) : mapping(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, escapeDollars(item)])) : value;
-    if (input.includes('$')) warnings.push('variablesRun');
-    if (tokens.includes('--network') && service.network_mode === 'host') warnings.push('host');
-    delete doc.name; // Upstream inserts a placeholder that is not a valid project name.
-    for (const [name, value] of Object.entries(doc.services)) doc.services[name] = orderServiceFields(value);
-    const notes = codec.decode(converted.split('\n').filter(line => line.startsWith('#')))
-      .flatMap(line => line.split(/\r?\n/).map(part => part.startsWith('#') ? part : `# ${part}`));
-    if (notes.length) warnings.push('options');
-    if (doc.volumes || doc.networks) warnings.push('external');
-    if (tokens.includes('--rm') || tokens.includes('-d') || tokens.includes('--detach')) warnings.push('lifecycle');
-    return { output: `${notes.join('\n')}${notes.length ? '\n' : ''}${stringify(escapeDollars(doc))}`, warnings };
-  }
-  if (direction !== 'compose-to-run') fail('direction');
-  const doc = parse(input, { maxAliasCount: 50 });
-  if (!mapping(doc) || !mapping(doc.services) || !Object.keys(doc.services).length) fail('compose');
-  if (Object.keys(doc.services).length > 100) fail('services');
-  if (/\$(?:\{|[A-Za-z_])/.test(input.replaceAll('$$', ''))) fail('variables');
-  const output = [];
-  for (const [name, service] of Object.entries(doc.services)) {
-    if (!mapping(service) || typeof service.image !== 'string' || !service.image.trim()) fail('image');
-    if (service.build || service.depends_on || service.profiles || service.extends || service.develop || service.secrets || service.configs || service.deploy) warnings.push('orchestration');
-    const { command, entrypoint, ...configuration } = service;
-    const codec = literalCodec(input);
-    const raw = decomposerize(stringify({ services: { [name]: codec.encode(configuration) } }), { detach: true, multiline: false });
-    const tokens = codec.decode(tokenize(raw)).map(token => token.replaceAll('$$', '$'));
-    // Generate literal shell arguments: upstream double quotes permit shell expansion.
-    if (tokens.at(-1) !== service.image) fail('result');
-    tokens.pop();
-    const unescape = value => Array.isArray(value) ? value.map(item => String(item).replaceAll('$$', '$')) : typeof value === 'string' ? value.replaceAll('$$', '$') : value;
-    const entry = commandArgs(unescape(entrypoint));
-    if (entry.length) tokens.push('--entrypoint', entry[0]);
-    else if (entrypoint !== undefined && entrypoint !== null) tokens.push('--entrypoint', '');
-    tokens.push(service.image, ...entry.slice(1), ...commandArgs(unescape(command)));
-    output.push(quoteTokens(tokens));
-  }
-  if (doc.networks || doc.volumes || doc.name) warnings.push('external');
-  warnings.push('review');
-  return { output: output.join('\n\n'), warnings: [...new Set(warnings)] };
+  if (input.length > inputLimit || new TextEncoder().encode(input).length > inputLimit) fail('size');
+  const warnings = new Set();
+  const output = direction === 'run-to-compose' ? toCompose(input, warnings)
+    : direction === 'compose-to-run' ? toRun(input, warnings) : fail('direction');
+  return { output, warnings: [...warnings] };
 }

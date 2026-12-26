@@ -1,58 +1,34 @@
+import { archiveFilename } from '../../../common/archive-filename.js';
+import { HttpError } from '../../common/errors';
 import { jsonResponse } from '../../common/http';
-import type { Env, ImageConfig, Manifest } from '../../common/types';
-import { requestedImage, imageForSource, resolveImage } from '../../common/images';
-import { registryPublicFetch, OCI_ACCEPT } from '../../common/registry';
-import { upstreamError } from '../../common/errors';
+import type { Env } from '../../common/types';
+import { inspectBlobs } from '../../../common/image-manifest.js';
+import { type Manifest, directManifestPlatform, fetchImageManifest, platformName, requestedImage, resolveImage } from './resolve';
 
 export async function inspectImageResponse(request: Request, env: Env) {
-  const url = new URL(request.url);
-  const { source, image } = requestedImage(url, env);
-  const { manifest, platform, source: resolvedSource } = await resolveImage(env, image, url.searchParams.get('platform') || 'linux/amd64', source, request.signal);
-  const sizes = new Map<string, number>();
-  let valid = true;
-  for (const descriptor of [manifest.config!, ...manifest.layers!]) {
-    if (!descriptor || typeof descriptor.digest !== 'string') { valid = false; break; }
-    const { digest, size } = descriptor;
-    if (!digest || !Number.isSafeInteger(size) || size < 0 || (sizes.has(digest) && sizes.get(digest) !== size)) { valid = false; break; }
-    sizes.set(digest, size);
-  }
-  const total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
-  const sizeBytes = valid && Number.isSafeInteger(total) ? total : null;
-  return jsonResponse({ image: image.display, layers: manifest.layers?.length || 0, platform, source: resolvedSource, sizeBytes });
+  const { manifest, platform, source, image } = await resolveImage(new URL(request.url), env, request.signal);
+  return jsonResponse({ image: image.display, layers: manifest.layers.length, platform, source, sizeBytes: inspectBlobs(manifest).total });
+}
+
+export async function downloadPlanResponse(request: Request, env: Env) {
+  const { manifest, platform, platformVerified, source, repository, display } = await resolveImage(new URL(request.url), env, request.signal);
+  if (!platformVerified) throw new HttpError('无法确认镜像架构，请重试', 502);
+  if (inspectBlobs(manifest).error) throw new HttpError('镜像清单包含无效、大小冲突或总大小超限的 blob 描述符', 502);
+  return jsonResponse({
+    image: display, repository, source, platform, filename: archiveFilename(display, platform),
+    config: manifest.config, layers: manifest.layers
+  }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function platformResponse(request: Request, env: Env) {
   const url = new URL(request.url);
-  const { source, image } = requestedImage(url, env);
-  const response = await registryPublicFetch(env, (candidate) => `/v2/${imageForSource(env, image, candidate.id).repo}/manifests/${image.reference}`, { headers: { accept: OCI_ACCEPT }, signal: request.signal }, source);
-  if (!response.ok) {
-    const error = upstreamError(response.status, `镜像仓库返回 ${response.status}`);
-    return jsonResponse({ error: error.message }, { status: error.status });
-  }
+  const result = await fetchImageManifest(requestedImage(url, env), request.signal);
+  const { response } = result;
   const manifest = await response.clone().json<Manifest>().catch(() => undefined);
   if (!manifest?.config || Array.isArray(manifest.manifests)) return response;
 
-  const resolvedSource = response.headers.get('x-dockerboost-source') || source;
-  const repository = imageForSource(env, image, resolvedSource).repo;
-  let configResponse: Response;
-  try {
-    configResponse = await registryPublicFetch(env, `/v2/${repository}/blobs/${manifest.config.digest}`, { signal: request.signal }, resolvedSource);
-  } catch (error) {
-    if (request.signal.aborted) throw error;
-    return response;
-  }
-  if (!configResponse.ok) {
-    void configResponse.body?.cancel().catch(() => {});
-    return response;
-  }
-  let config: ImageConfig;
-  try {
-    config = await configResponse.json<ImageConfig>();
-  } catch (error) {
-    if (request.signal.aborted) throw error;
-    return response;
-  }
-  if (!config?.os || !config.architecture) return response;
+  const config = await directManifestPlatform(result, manifest, request.signal);
+  if (!config) return response;
 
   const headers = new Headers(response.headers);
   headers.set('content-type', 'application/json; charset=utf-8');
@@ -60,5 +36,5 @@ export async function platformResponse(request: Request, env: Env) {
   headers.delete('content-encoding');
   headers.delete('etag');
   void response.body?.cancel().catch(() => {});
-  return jsonResponse({ ...manifest, platforms: [[config.os, config.architecture, config.variant].filter(Boolean).join('/')] }, { headers });
+  return jsonResponse({ ...manifest, platforms: [platformName(config)] }, { headers });
 }

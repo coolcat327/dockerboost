@@ -9,7 +9,7 @@ export function healthResponse(env: Env) {
 
 export function sourcesResponse(env: Env) {
   return jsonResponse(
-    { sources: registrySources(env).map(({ id, label, url, naming, requiresNamespace, example }) => ({ id, label, host: new URL(url).hostname, naming, requiresNamespace, example })) },
+    { sources: registrySources(env).map(({ id, label, url, naming, requiresNamespace, example }) => ({ id, label, host: new URL(url).host, naming, requiresNamespace, example })) },
     { headers: { 'cache-control': 'public, max-age=300, s-maxage=3600' } }
   );
 }

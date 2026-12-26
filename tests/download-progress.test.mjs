@@ -30,7 +30,7 @@ test('download bytes, packaging and save handoff have distinct honest progress',
   assert.equal(f.fill.attributes.value, undefined);
   assert.equal(f.metrics.hidden, true);
   assert.equal(f.track.classList.values.has('is-indeterminate'), true);
-  f.view.update({ phase: 'done', completed: 6144, total: 6144 });
+  f.view.update({ phase: 'handoff', name: 'image.tar' });
   assert.equal(f.row.dataset.phase, 'handoff');
   assert.equal(f.fill.attributes.value, undefined);
   f.advance(1000);

@@ -142,8 +142,7 @@ test('page groups tool interfaces within the request budget and defers the conve
   assert.equal(scripts.length, graph.size + 1, 'no orphan feature chunks should be emitted');
   const { convert } = await import(converterUrl.href);
   assert.match(convert('docker run --name web -p 8080:80 nginx:alpine', 'run-to-compose').output, /image: nginx:alpine/);
-  const workerPath = html.match(/name="image-export-worker" content="([^"]+)"/)?.[1];
-  const worker = await readFile(new URL(`dist${workerPath}`, root), 'utf8');
+  const worker = await readFile(new URL('./image-export-worker.js', appUrl), 'utf8');
   assert.doesNotMatch(worker, /\bimport\s*[{"']/);
 });
 

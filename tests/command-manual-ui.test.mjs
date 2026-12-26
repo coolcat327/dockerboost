@@ -6,15 +6,17 @@ function element() {
   return {
     value: '', textContent: '', dataset: {}, children: [], listeners: {},
     addEventListener(name, callback) { this.listeners[name] = callback; },
-    replaceChildren(...children) { this.children = children; },
+    replaceChildren(...children) { this.children = children.flatMap(child => child.fragment ? child.children : [child]); },
     append(...children) { this.children.push(...children); },
-    setAttribute() {}, querySelectorAll() { return []; }
+    attributes: new Map(),
+    setAttribute(key, value) { this.attributes.set(key, value); },
+    removeAttribute(key) { this.attributes.delete(key); }
   };
 }
 
 test('manual waits for activation, shows failures and retries with the current search', async t => {
   const previousDocument = globalThis.document;
-  globalThis.document = { documentElement: { lang: 'zh-CN' }, createElement: element };
+  globalThis.document = { documentElement: { lang: 'zh-CN' }, createElement: element, createDocumentFragment: () => ({ ...element(), fragment: true }) };
   t.after(() => { globalThis.document = previousDocument; });
   const nodes = new Map();
   const panel = {
@@ -39,6 +41,8 @@ test('manual waits for activation, shows failures and retries with the current s
   assert.equal(calls, 2);
   assert.equal(panel.querySelector('[data-manual-count]').textContent, '1 条命令');
   assert.equal(panel.querySelector('[data-manual-list]').children[0].children[0].textContent, 'docker logs');
+  const detail = panel.querySelector('[data-manual-detail]');
+  assert.equal(detail.attributes.get('aria-labelledby'), 'manual-detail-title');
   await instance.onActivate();
   assert.equal(calls, 2);
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -53,4 +57,5 @@ test('manual waits for activation, shows failures and retries with the current s
   assert.equal(panel.querySelector('[data-manual-count]').textContent, '1 条命令');
   t.mock.timers.tick(1);
   assert.equal(panel.querySelector('[data-manual-count]').textContent, '0 条命令');
+  assert.equal(detail.attributes.has('aria-labelledby'), false);
 });

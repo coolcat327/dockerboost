@@ -4,17 +4,13 @@ import type { ApiEnv, Env } from './common/types';
 import { HttpError } from './common/errors';
 import { installRoutes } from './routes/install/index';
 import { imagesRoutes } from './routes/images/index';
-import { downloadRoutes } from './routes/download/index';
 import { registryRoutes } from './routes/registry/index';
-import { shareRoutes } from './routes/share/index';
 import { statusRoutes } from './routes/status/index';
 
 export function createApiApp(fallback?: (request: Request, env: Env) => Response | Promise<Response>) {
   const app = new Hono<ApiEnv>();
   app.route('/api/install', installRoutes);
   app.route('/api', imagesRoutes);
-  app.route('/api', downloadRoutes);
-  app.route('/api', shareRoutes);
   app.route('/api', statusRoutes);
   app.route('/', registryRoutes);
 

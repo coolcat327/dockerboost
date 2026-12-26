@@ -13,12 +13,13 @@ test('progress events do not fail or finish the download', async () => {
   let settled = false;
   const pending = runExport(worker, { repository: 'library/nginx' }, (event) => progress.push(event.phase));
   pending.then(() => { settled = true; }, () => { settled = true; });
-  for (const phase of ['resolve', 'download', 'export', 'done']) worker.send({ phase });
+  for (const phase of ['resolve', 'download', 'export']) worker.send({ phase });
   await Promise.resolve();
   assert.equal(settled, false);
-  worker.send({ ok: true, result: { filename: 'nginx_latest.tar' } });
-  assert.equal((await pending).filename, 'nginx_latest.tar');
-  assert.deepEqual(progress, ['resolve', 'download', 'export', 'done']);
+  const archive = new Blob(['image']);
+  worker.send({ ok: true, archive });
+  assert.equal(await pending, archive);
+  assert.deepEqual(progress, ['resolve', 'download', 'export']);
 });
 
 test('explicit worker errors retain their diagnostic message', async () => {
@@ -47,35 +48,6 @@ test('aborting a download settles the pending export and ignores later progress'
   assert.deepEqual(progress, []);
 });
 
-test('a removed worker asks for refresh without loading another release', async t => {
-  const { resolveImageExportWorker } = await import('../src/client/features/download/image-export-client.js');
-  const requested = [];
-  t.mock.method(globalThis, 'fetch', async url => {
-    requested.push(url);
-    return new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } });
-  });
-  await assert.rejects(resolveImageExportWorker('/assets/oldbuild/image-export-worker.js'), /刷新页面/);
-  assert.deepEqual(requested, ['/assets/oldbuild/image-export-worker.js']);
-});
-
-test('the worker from the page release is used unchanged', async t => {
-  const { resolveImageExportWorker } = await import('../src/client/features/download/image-export-client.js');
-  t.mock.method(globalThis, 'fetch', async () => new Response('self.onmessage = () => {};', { headers: { 'content-type': 'text/javascript' } }));
-  assert.equal(await resolveImageExportWorker('/assets/newbuild/image-export-worker.js'), '/assets/newbuild/image-export-worker.js');
-});
-
-test('worker availability check respects stop requests', async t => {
-  const { resolveImageExportWorker } = await import('../src/client/features/download/image-export-client.js');
-  const controller = new AbortController();
-  t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise((resolve, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-  }));
-  const pending = resolveImageExportWorker('/assets/oldbuild/image-export-worker.js', { signal: controller.signal });
-  controller.abort();
-  await assert.rejects(pending, { name: 'AbortError' });
-});
-
-
 test('a worker that rejects the initial message removes listeners before failing', async () => {
   const worker = new WorkerStub();
   const controller = new AbortController();
@@ -85,4 +57,19 @@ test('a worker that rejects the initial message removes listeners before failing
   worker.send({ phase: 'download' });
   controller.abort();
   assert.equal(progress, 0);
+});
+
+test('a worker startup failure asks for a refresh without retrying the same unavailable release', async () => {
+  const worker = new WorkerStub();
+  const pending = runExport(worker, {}, () => {});
+  worker.dispatchEvent(new Event('error'));
+  await assert.rejects(pending, error => /刷新页面/.test(error.message) && error.retryable === false);
+});
+
+test('runtime errors after worker startup keep their original diagnostic', async () => {
+  const worker = new WorkerStub();
+  const pending = runExport(worker, {}, () => {});
+  worker.send({ phase: 'resolve' });
+  worker.dispatchEvent(Object.assign(new Event('error'), { message: 'runtime failure' }));
+  await assert.rejects(pending, /runtime failure/);
 });

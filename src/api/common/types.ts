@@ -12,7 +12,3 @@ export type RegistrySource = {
   requiresNamespace: boolean;
   example?: string;
 };
-
-export type Descriptor = { mediaType: string; digest: string; size: number; platform?: { os?: string; architecture?: string; variant?: string } };
-export type Manifest = { schemaVersion: number; mediaType?: string; config?: Descriptor; layers?: Descriptor[]; manifests?: Descriptor[] };
-export type ImageConfig = { os?: string; architecture?: string; variant?: string };

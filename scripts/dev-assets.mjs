@@ -1,27 +1,17 @@
+import { inputDirectories, inputFiles } from './build-inputs.mjs';
 import { fileURLToPath } from 'node:url';
 import { readdir, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { context } from 'esbuild';
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)));
-let pending = false;
-let running;
-async function rebuild() {
-  pending = true;
-  if (running) return running;
-  running = (async () => {
-    while (pending) {
-      pending = false;
-      await new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' });
-        child.once('error', reject);
-        child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Build exited with ${code}`)));
-      });
-    }
-  })();
-  try { await running; } finally { running = undefined; }
+function rebuild() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['scripts/build.mjs'], { stdio: 'inherit' });
+    child.once('error', reject);
+    child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Build exited with ${code}`)));
+  });
 }
-await rebuild();
 // Poll source metadata so development also works with restricted filesystem watchers.
 async function fingerprint(path) {
   const info = await stat(path);
@@ -29,9 +19,10 @@ async function fingerprint(path) {
   const entries = (await readdir(path)).sort();
   return (await Promise.all(entries.map(name => fingerprint(`${path}/${name}`)))).join('|');
 }
-const inputs = ['src', 'public', 'scripts', 'config.js', 'package.json', 'pnpm-lock.yaml', 'wrangler.jsonc', 'edgeone.json', 'edge-functions'];
+const inputs = [...inputDirectories, ...inputFiles];
 const snapshot = async () => (await Promise.all(inputs.map(fingerprint))).join('|');
 let previous = await snapshot();
+await rebuild();
 let polling = false;
 const timer = setInterval(async () => {
   if (polling) return;

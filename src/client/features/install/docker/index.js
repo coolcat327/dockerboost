@@ -1,7 +1,9 @@
+import { validDockerVersion } from '../../../../common/install-versions.js';
+import { fillVersions, loadCatalog, loadToolkit } from '../resources.js';
 import { defaults, configuration, bundleFiles, logDriversWithRotation } from './bundle.js';
 import { downloadBundle } from '../download.js';
 import { shellQuote } from '../../../common/shell-quote.js';
-import { buildVersion, downloadRequestUrl, staticAssetUrl } from '../../../common/download-cache-policy.js';
+import { buildVersion, staticAssetUrl } from '../../../common/download-cache-policy.js';
 import { clearDownloadCaches } from '../../../common/browser-download-task.js';
 import { createDownloadProgress } from '../../../common/download-progress.js';
 import { messages } from '../messages.js';
@@ -18,7 +20,7 @@ const translations = {
     badSize: '日志大小使用正整数和 k、m 或 g，例如 10m。', badCount: '日志保留数量应为正整数。',
     resources: '相关资源', binariesGuide: 'Docker 静态安装指南', composeGuide: 'Compose 安装指南', online: '在线安装', onlineHelp: '在线安装脚本来自 LinuxMirrors，提供 Docker 安装与换源的交互引导。在联网 Linux 主机上以 root 运行，按提示选择版本和镜像源；需要 Bash 和 curl。', onlineLink: 'LinuxMirrors 安装说明',
     offline: '离线安装', offlineHelp: '适用于 systemd Linux。包含安装说明、Docker 静态包、Compose、daemon.json、服务文件、校验文件及安装/卸载脚本。',
-    chooseArch: '请选择 CPU 架构', currentArch: '当前：', chooseVersion: '请先选择 CPU 架构', versionUnavailable: '分享的版本已不可用，请重新选择版本', cpu: 'CPU 架构', dockerVersion: 'Docker 版本', composeVersion: 'Compose 版本', download: '下载', stop: '停止下载', share: '分享', downloadCommand: '下载离线安装包',
+    chooseArch: '请选择 CPU 架构', currentArch: '当前：', chooseVersion: '请先选择 CPU 架构', versionUnavailable: '所选版本不可用，请重新选择', cpu: 'CPU 架构', dockerVersion: 'Docker 版本', composeVersion: 'Compose 版本', download: '下载', stop: '停止下载', share: '分享', downloadCommand: '下载离线安装包',
     installHelp: '在联网 Linux 机器下载，完成后将 tar 包复制到离线机器。解压：<code>tar -xf docker-offline-*.tar</code>，进入解压出的同名文件夹，再执行 <code>sudo sh install_docker.sh</code>。首次安装读取包内 <code>daemon.json</code>，可在解包后修改；遇到已有 Docker 冲突时自动先卸载清理并备份配置再安装。单独卸载运行 <code>sudo sh uninstall_docker.sh</code>，支持常见包管理器与静态安装，保留镜像和卷数据。', dockerLink: 'Docker 静态包', composeLink: 'Compose 发布版本',
     waiting: '选择版本后自动显示下载命令', loading: '正在读取官方版本列表…', ready: '版本已就绪。', unavailable: '此架构暂无匹配的 Docker / Compose 版本，请选择其他架构。', retry: '请重新选择 CPU 架构重试。', package: '离线安装包',
     unsupported: '此浏览器不支持本地文件暂存，请使用下载命令', failed: '下载失败'
@@ -32,7 +34,7 @@ const translations = {
     badSize: 'Enter a positive log size with k, m or g, e.g. 10m.', badCount: 'Enter a positive number of log files.',
     resources: 'Related resources', binariesGuide: 'Docker binary installation guide', composeGuide: 'Compose installation guide', online: 'Online installation', onlineHelp: 'The installation script is provided by LinuxMirrors and guides you through Docker installation and mirror selection. Run as root on an online Linux host; requires Bash and curl.', onlineLink: 'LinuxMirrors installation guide',
     offline: 'Offline installation', offlineHelp: 'For systemd Linux. Includes an installation guide, Docker binaries, Compose, daemon.json, a service unit, checksums and install/uninstall scripts.',
-    chooseArch: 'Select CPU architecture', currentArch: 'Current: ', chooseVersion: 'Select CPU architecture first', versionUnavailable: 'Shared version unavailable; select another version', cpu: 'CPU architecture', dockerVersion: 'Docker version', composeVersion: 'Compose version', download: 'Download', stop: 'Stop download', share: 'Share', downloadCommand: 'Download offline bundle',
+    chooseArch: 'Select CPU architecture', currentArch: 'Current: ', chooseVersion: 'Select CPU architecture first', versionUnavailable: 'Selected version unavailable. Choose another version.', cpu: 'CPU architecture', dockerVersion: 'Docker version', composeVersion: 'Compose version', download: 'Download', stop: 'Stop download', share: 'Share', downloadCommand: 'Download offline bundle',
     installHelp: 'Download on an online Linux host, then transfer the tar to the offline machine. Extract with <code>tar -xf docker-offline-*.tar</code>, enter the extracted folder, then run <code>sudo sh install_docker.sh</code>. Edit <code>daemon.json</code> before first install if needed; conflicting Docker installations are automatically uninstalled with config backup before installing. Run <code>sudo sh uninstall_docker.sh</code> to remove package-manager or static Docker installations while keeping images and volumes.', dockerLink: 'Docker binaries', composeLink: 'Compose releases',
     waiting: 'Select versions to show the download command', loading: 'Loading official versions…', ready: 'Versions ready.', unavailable: 'No matching Docker / Compose versions for this architecture. Choose another architecture.', retry: 'Select the CPU architecture again to retry.', package: 'Offline bundle',
     unsupported: 'Local file storage is unavailable. Use the download command.', failed: 'Download failed'
@@ -69,8 +71,8 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     detail: panel.querySelector('#install-detail'), metrics: panel.querySelector('#install-speed'),
     track: progressTrack, fill: progressTrack.querySelector('progress'), icon: progressTrack.querySelector('img')
   });
-  let controller;
-  let generation = 0, busy = false, sharing = false, text = translations['zh-CN'], state = 'chooseArch', downloadCommand = '';
+  let controller, catalogController;
+  let sharing = false, text = translations['zh-CN'], state = 'chooseArch', downloadCommand = '';
   const setStatus = (key) => { state = key; progress.info(text[key]); };
   const renderCommand = () => { command.textContent = downloadCommand || text.waiting; copyCommand.disabled = !downloadCommand; };
   const bundleName = () => `docker-offline-${selectedArch}-docker-${docker.value}-compose-${compose.value}`;
@@ -84,13 +86,9 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
       'docker-compose', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'SHA256SUMS'
     ]) : text.waiting;
   };
-  const json = async (url, options) => {
-    const response = await fetch(url, options);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    return data;
-  };
   const ready = () => {
+    const busy = !!controller;
+    arch.disabled = busy;
     share.disabled = busy || sharing || !config;
     docker.disabled = busy || !hasVersions;
     compose.disabled = busy || !hasVersions;
@@ -122,46 +120,47 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
   };
   settings.addEventListener('input', invalidate);
   settings.addEventListener('change', invalidate);
+  function labelMissingVersions() {
+    for (const [select, requested] of [[docker, requestedDocker], [compose, requestedCompose]]) {
+      if (select.options[0]?.value === '') select.options[0].textContent = requested + ' · ' + text.versionUnavailable;
+    }
+  }
   async function load() {
-    if (!selectedArch) return;
-    const current = ++generation, requestedVersion = requestedDocker, requestedComposeVersion = requestedCompose;
-    docker.replaceChildren(); compose.replaceChildren(); hasVersions = false; ready(); invalidate();
+    catalogController?.abort();
+    catalogController = new AbortController();
+    const { signal } = catalogController;
+    docker.replaceChildren();
+    compose.replaceChildren();
+    hasVersions = false;
+    invalidate();
     setStatus('loading');
     try {
-      const data = await json(downloadRequestUrl(`/api/install/catalog?arch=${selectedArch}`), { cache: 'no-store' });
-      if (current !== generation) return;
-      const composeList = Array.isArray(data.composeVersions) && data.composeVersions.length
-        ? data.composeVersions
-        : (data.compose ? [data.compose] : []);
-      hasVersions = !!data.docker.length && !!composeList.length;
-      const missingDocker = hasVersions && requestedVersion && !data.docker.includes(requestedVersion);
-      const missingCompose = hasVersions && requestedComposeVersion && !composeList.includes(requestedComposeVersion);
-      if (missingDocker) {
-        const placeholder = new Option(text.versionUnavailable, '');
-        placeholder.disabled = true;
-        docker.add(placeholder);
+      const data = await loadCatalog('catalog?arch=' + selectedArch, signal);
+      if (signal.aborted) return;
+      const lists = [data.docker, data.composeVersions];
+      if (!lists.every(list => Array.isArray(list) && list.every(validDockerVersion))) {
+        throw new Error('Invalid Docker / Compose versions');
       }
-      for (const version of data.docker) docker.add(new Option(version, version));
-      if (missingCompose) {
-        const placeholder = new Option(text.versionUnavailable, '');
-        placeholder.disabled = true;
-        compose.add(placeholder);
-      }
-      for (const version of composeList) compose.add(new Option(version, version));
-      if (missingDocker) docker.value = '';
-      else if (requestedVersion && data.docker.includes(requestedVersion)) docker.value = requestedVersion;
-      if (missingCompose) compose.value = '';
-      else if (requestedComposeVersion && composeList.includes(requestedComposeVersion)) compose.value = requestedComposeVersion;
-      requestedDocker = '';
-      requestedCompose = '';
-      setStatus(missingDocker || missingCompose ? 'versionUnavailable' : hasVersions ? 'ready' : 'unavailable'); invalidate();
-    } catch (error) { if (current === generation) { state = 'error'; progress.info(`${error.message} · ${text.retry}`); } }
-    ready();
+      if (!lists.every(list => list.length)) return setStatus('unavailable');
+      hasVersions = true;
+      const missingDocker = fillVersions(docker, data.docker, requestedDocker);
+      const missingCompose = fillVersions(compose, data.composeVersions, requestedCompose);
+      labelMissingVersions();
+      setStatus(missingDocker || missingCompose ? 'versionUnavailable' : 'ready');
+      invalidate();
+    } catch (error) {
+      if (signal.aborted) return;
+      state = 'error';
+      progress.info(error.message + ' · ' + text.retry);
+    }
   }
   const renderArch = () => { currentArch.textContent = selectedArch ? `${text.currentArch}${selectedArchLabel}` : text.chooseArch; };
   function selectArch(requestedVersion, requestedComposeVersion) {
     if (!arch.value) return;
-    if (requestedVersion !== undefined || selectedArch !== arch.value) {
+    if (selectedArch === arch.value) {
+      requestedDocker = docker.value || requestedDocker;
+      requestedCompose = compose.value || requestedCompose;
+    } else {
       requestedDocker = requestedVersion || '';
       requestedCompose = requestedComposeVersion || '';
     }
@@ -177,34 +176,33 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
   docker.addEventListener('change', onVersionChange);
   compose.addEventListener('change', onVersionChange);
   share.addEventListener('click', () => {
-    if (busy || sharing || !config) return;
+    if (controller || sharing || !config) return;
     sharing = true;
     return shareInstallConfig('docker', { ...currentOptions(), arch: selectedArch, docker: docker.value || requestedDocker, compose: compose.value || requestedCompose },
       share, shareMessages, flash, () => { sharing = false; ready(); });
   });
   download.addEventListener('click', async () => {
-    if (busy) { controller.abort(); return; }
+    if (controller) { controller.abort(); return; }
     controller = new AbortController();
     const { signal } = controller;
     try {
-      busy = true; state = 'transfer'; ready(); arch.disabled = docker.disabled = compose.disabled = true;
-      invalidate();
+      state = 'transfer';
+      ready();
       const selection = { arch: selectedArch, docker: docker.value, compose: compose.value };
       const q = new URLSearchParams({ ...selection, version });
       const snapshot = config;
       const filename = `${bundleName()}.tar`;
       await downloadBundle({ filename, signal, progress, text, async plan(attemptSignal) {
-        const toolkit = await json(staticAssetUrl('docker-toolkit.json'), { signal: attemptSignal });
+        const toolkit = await loadToolkit('docker', attemptSignal);
         const files = bundleFiles(toolkit, selection, snapshot);
         const asset = kind => `/api/install/asset?${q}&kind=${kind}`;
-        return { files, editable: ['daemon.json'], assets: [[asset('docker'), `docker-${docker.value}.tgz`], [asset('compose'), 'docker-compose']] };
+        return { files, editable: ['daemon.json'], assets: [[asset('docker'), `docker-${selection.docker}.tgz`], [asset('compose'), 'docker-compose']] };
       } });
     } catch (error) {
       progress.fail(error, signal.aborted);
     } finally {
-      controller.abort();
-      controller = null; busy = false;
-      arch.disabled = docker.disabled = compose.disabled = false; ready();
+      controller = null;
+      ready();
     }
   });
   void clearDownloadCaches().catch(() => {});
@@ -219,8 +217,7 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
       docker.replaceChildren(new Option(text.chooseVersion, ''));
       compose.replaceChildren(new Option(text.chooseVersion, ''));
     } else if (state === 'versionUnavailable') {
-      if (docker.options?.[0] && !docker.options[0].value) docker.options[0].textContent = text.versionUnavailable;
-      if (compose.options?.[0] && !compose.options[0].value) compose.options[0].textContent = text.versionUnavailable;
+      labelMissingVersions();
     }
     invalidate();
     if (state !== 'transfer' && text[state]) progress.info(text[state]);

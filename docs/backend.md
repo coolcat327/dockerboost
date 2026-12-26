@@ -4,7 +4,7 @@
 
 ## 新增服务端接口
 
-服务端使用 Hono，目录采用 routes + common。routes 按安装、镜像元数据、下载、Registry、分享、状态等业务划分，不为没有服务端能力的标签创建空目录；一个业务可以拥有多个历史 URL。具体路径、响应和限制在 [接口参考](api.md) 维护。
+服务端使用 Hono，目录采用 routes + common。routes 按安装、镜像元数据与下载计划、Registry、状态等业务划分，不为没有服务端能力的标签创建空目录；一个业务可以拥有多个历史 URL。具体路径、响应和限制在 [接口参考](api.md) 维护。
 
 1. **确定归属**：已有业务就在对应目录新增处理函数；新业务创建 `src/api/routes/<业务>/index.ts`。index 只注册路由、进行上下文薄适配并导出具名 `<业务>Routes`，具体处理和专属依赖放本目录，较小功能无需逐接口建文件。
 2. **编写处理函数**：优先保持原生 Request/Response 与明确参数，依赖环境通过参数传入。校验路径、查询、正文及默认值，无效输入使用公共 HttpError；保留取消信号。大文件只读写流，不先转 arrayBuffer/text/json 再转发。
@@ -25,7 +25,7 @@ export const exampleRoutes = new Hono<ApiEnv>();
 getRoute(exampleRoutes, '/preview', c => previewResponse(c.req.raw, c.env));
 ```
 
-共用应用 app.ts 只增加 `import { exampleRoutes } from './routes/example/index'` 与 `app.route('/api/example', exampleRoutes)`。已有外部 URL 不因目录调整而改名，例如 download 模块仍注册 /api/download-script 与已停用的 /api/save。
+共用应用 app.ts 只增加 `import { exampleRoutes } from './routes/example/index'` 与 `app.route('/api/example', exampleRoutes)`。镜像查询和终端下载计划统一在 images 模块注册。
 
 `pnpm run check:architecture` 可单独检查静态依赖：禁止 routes 下平铺源码、缺失业务 index、common→routes、业务间引用，以及入口引用业务内部文件；包含静态 import/export、类型导入和字面量动态导入。它与 TypeScript 一同接入 check，现有 CI 的 validate 会自动执行。该检查不代替 HTTP 契约测试，不解析运行时拼接的模块路径。
 

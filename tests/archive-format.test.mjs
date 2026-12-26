@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { archiveEntries, writeArchive } from '../src/client/features/download/archive-format.js';
+import { createTarFile, writeArchive } from '../src/client/common/tar-writer.js';
+import { archiveEntries, readManifest } from '../src/client/features/download/archive-format.js';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+const fromObject = manifest => readManifest(Buffer.from(JSON.stringify(manifest)));
 const extract = (archive, name) => {
   const result = spawnSync('tar', ['-xOf', '-', name], { input: archive });
   assert.equal(result.status, 0, result.stderr.toString());
@@ -22,7 +24,7 @@ test('browser archive opens as tar and contains consistent OCI and Docker metada
     config: { digest: `sha256:${configDigest}`, size: config.length },
     layers: [{ digest: `sha256:${layerDigest}`, size: layer.length }]
   };
-  const entries = await archiveEntries(manifest, 'library/nginx', 'latest', 'nginx:latest');
+  const entries = await archiveEntries(await fromObject(manifest), 'library/nginx', 'nginx:latest');
   entries.push([`blobs/sha256/${configDigest}`, new Blob([config])]);
   entries.push([`blobs/sha256/${layerDigest}`, new Blob([layer])]);
   const chunks = [];
@@ -59,7 +61,7 @@ test('OCI image names normalize shorthand and preserve namespaces and explicit r
     ['docker.io/library/redis:latest', 'docker.io/library/redis:latest'],
     ['registry.k8s.io/pause:3.10', 'registry.k8s.io/pause:3.10']
   ]) {
-    const entries = await archiveEntries(manifest, 'unused', 'release', repoTag);
+    const entries = await archiveEntries(await fromObject(manifest), 'unused', repoTag);
     const index = JSON.parse(new TextDecoder().decode(entries.find(([name]) => name === 'index.json')[1]));
     assert.equal(index.manifests[0].annotations['io.containerd.image.name'], expected);
   }
@@ -69,7 +71,7 @@ test('digest references do not create invalid Docker tags in archive metadata', 
   const manifest = { config: { digest: `sha256:${'a'.repeat(64)}` }, layers: [] };
   const digest = `sha256:${'b'.repeat(64)}`;
   for (const [image, expectedTag] of [[`nginx@${digest}`, null], [`nginx:stable@${digest}`, 'nginx:stable']]) {
-    const entries = await archiveEntries(manifest, 'library/nginx', digest, image);
+    const entries = await archiveEntries(await fromObject(manifest), 'library/nginx', image);
     const get = name => JSON.parse(new TextDecoder().decode(entries.find(([key]) => key === name)[1]));
     assert.deepEqual(get('manifest.json')[0].RepoTags, expectedTag ? [expectedTag] : []);
     const annotation = get('index.json').manifests[0].annotations;
@@ -87,8 +89,9 @@ test('digest references do not create invalid Docker tags in archive metadata', 
 
 test('archive preserves upstream manifest bytes and their digest', async () => {
   const bytes = new TextEncoder().encode(`{ "schemaVersion": 2, "config": {"digest":"sha256:${'a'.repeat(64)}"}, "layers": [] }\n`);
-  const manifest = JSON.parse(new TextDecoder().decode(bytes));
-  const entries = await archiveEntries(manifest, 'library/nginx', `sha256:${sha256(bytes)}`, 'nginx:stable', bytes);
+  const verified = await readManifest(bytes, `sha256:${sha256(bytes)}`);
+  assert.equal(verified.verifiedSha256, sha256(bytes));
+  const entries = await archiveEntries(verified, 'library/nginx', 'nginx:stable');
   const index = JSON.parse(new TextDecoder().decode(entries.find(([name]) => name === 'index.json')[1]));
   const digest = index.manifests[0].digest;
   assert.equal(digest, `sha256:${sha256(bytes)}`);
@@ -110,11 +113,13 @@ test('library TAR encoding preserves Unicode long paths, empty files and block b
 
 test('an archive with an incomplete source aborts the OPFS transaction', async () => {
   const { MemoryDirectory } = await import('./helpers/opfs.mjs');
-  const { writeOpfsFile } = await import('../src/client/common/opfs-file-writer.js');
-  const handle = await new MemoryDirectory().getFileHandle('archive.tar', { create: true });
-  await writeOpfsFile(handle, writer => writer.write(new TextEncoder().encode('previous committed file')));
+  const directory = new MemoryDirectory();
+  const handle = await directory.getFileHandle('archive.tar', { create: true });
+  const previous = await handle.createWritable();
+  await previous.write(new TextEncoder().encode('previous committed file'));
+  await previous.close();
   const source = { size: 3, stream: () => new Response('ab').body };
-  await assert.rejects(writeOpfsFile(handle, writer => writeArchive(writer, [['layer', source]])));
+  await assert.rejects(createTarFile(directory, 'archive.tar', [['layer', source]]));
   assert.equal(await (await handle.getFile()).text(), 'previous committed file');
 });
 
@@ -140,4 +145,30 @@ test('pause during archive output cancels its source and preserves caller-owned 
   assert.equal(cancelled, true);
   const early = new AbortController(); early.abort();
   await assert.rejects(writeArchive({ write() { assert.fail('an aborted archive cannot write'); } }, [], { signal: early.signal }), { name: 'AbortError' });
+});
+
+test('SHA-384 and SHA-512 references are verified but OCI archives still use SHA-256', async () => {
+  const bytes = Buffer.from(JSON.stringify({ config: { digest: 'sha256:' + 'a'.repeat(64) }, layers: [] }));
+  for (const algorithm of ['sha384', 'sha512']) {
+    const digest = `${algorithm}:${createHash(algorithm).update(bytes).digest('hex')}`;
+    await assert.rejects(readManifest(Buffer.concat([bytes, Buffer.from(' ')]), digest), /digest 校验失败/);
+    const verified = await readManifest(bytes, digest);
+    const entries = await archiveEntries(verified, 'library/nginx', 'nginx:stable');
+    assert.ok(entries.some(([name, value]) => name === `blobs/sha256/${sha256(bytes)}` && value === bytes));
+  }
+});
+
+test('a failed archive commit aborts the transaction without exposing the file', async () => {
+  const failure = new Error('Disk full');
+  let aborted = false;
+  const directory = { async getFileHandle() {
+    return {
+      async createWritable() {
+        return { async write() {}, async close() { throw failure; }, async abort() { aborted = true; } };
+      },
+      getFile() { assert.fail('uncommitted archive'); }
+    };
+  } };
+  await assert.rejects(createTarFile(directory, 'image.tar', [['entry', new Uint8Array([1])]]), error => error === failure);
+  assert.ok(aborted);
 });

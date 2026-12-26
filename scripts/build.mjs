@@ -1,3 +1,4 @@
+import { inputDirectories, inputFiles } from './build-inputs.mjs';
 import { config } from '../config.js';
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
@@ -32,8 +33,8 @@ async function hashTree(relative) {
     else if (entry.isFile()) { versionHash.update(path); versionHash.update(await readFile(resolve(root, path))); }
   }
 }
-for (const path of ['src', 'public', 'scripts', 'edge-functions']) await hashTree(path);
-for (const path of ['config.js', 'package.json', 'pnpm-lock.yaml', 'wrangler.jsonc', 'edgeone.json']) {
+for (const path of inputDirectories) await hashTree(path);
+for (const path of inputFiles) {
   versionHash.update(path); versionHash.update(await readFile(resolve(root, path)));
 }
 const version = Array.from(versionHash.digest().subarray(0, 8), byte => String.fromCharCode(97 + byte % 26)).join('');
@@ -52,28 +53,30 @@ await cp(publicDir, assetDir, {
 });
 
 // Only publish files explicitly included in each offline kit.
-const dockerDir = resolve(root, 'src/client/features/install/docker/offline');
-const dockerKit = {};
-for (const name of ['readme.md', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'scripts/common.sh']) {
-  dockerKit[name] = await readFile(resolve(dockerDir, name), 'utf8');
+async function publishToolkit(kind, files) {
+  const dir = resolve(root, 'src/client/features/install', kind);
+  const kit = Object.fromEntries(await Promise.all(files.map(async name =>
+    [name, await readFile(resolve(dir, 'offline', name), 'utf8')]
+  )));
+  if (kind === 'k3s') {
+    const cluster = kit['templates/cluster.conf.example'];
+    if (!/^K3S_TOKEN=$/m.test(cluster) || /^K3S_TOKEN=.+$/m.test(cluster)) {
+      throw new Error('Leave K3S_TOKEN empty in cluster.conf.example');
+    }
+  }
+  await writeFile(resolve(assetDir, `${kind}-toolkit.json`), JSON.stringify(kit));
+  await cp(resolve(dir, 'download.sh'), resolve(assetDir, `download-${kind}.sh`));
+  return kit;
 }
-await writeFile(resolve(assetDir, 'docker-toolkit.json'), JSON.stringify(dockerKit));
-await cp(resolve(dockerDir, '../download.sh'), resolve(assetDir, 'download-docker.sh'));
 
-const k3sDir = resolve(root, 'src/client/features/install/k3s/offline');
-const toolkit = {};
-for (const name of [
+await publishToolkit('docker', [
+  'readme.md', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'scripts/common.sh'
+]);
+const toolkit = await publishToolkit('k3s', [
   'README.md', 'install.sh', 'uninstall.sh', 'package.sh',
   'scripts/common.sh', 'scripts/server-install.sh', 'scripts/agent-install.sh', 'scripts/nodes.sh', 'scripts/set-hostname.sh',
   'templates/cluster.conf.example', 'templates/nodes.conf.example'
-]) {
-  toolkit[name] = await readFile(resolve(k3sDir, name), 'utf8');
-}
-if (!/^K3S_TOKEN=$/m.test(toolkit['templates/cluster.conf.example']) || /^K3S_TOKEN=.+$/m.test(toolkit['templates/cluster.conf.example'])) {
-  throw new Error('Leave K3S_TOKEN empty in cluster.conf.example');
-}
-await writeFile(resolve(assetDir, 'k3s-toolkit.json'), JSON.stringify(toolkit));
-await cp(resolve(k3sDir, '../download.sh'), resolve(assetDir, 'download-k3s.sh'));
+]);
 
 const buildOptions = {
   absWorkingDir: root,
@@ -147,12 +150,11 @@ if (pageScripts.length > 5 || startupScripts.size > 4) {
 console.log(`Browser JS: ${pageScripts.length}/5 files, ${startupScripts.size}/4 at startup; converter loads on input. Download worker: 1 standalone file.`);
 
 // The download worker remains a standalone classic worker; only the page uses ESM chunks.
-const workerResult = await build({
+await build({
   ...buildOptions,
   entryPoints: ['src/client/features/download/image-export-worker.js'],
   format: 'iife',
 });
-Object.assign(result.metafile.outputs, workerResult.metafile.outputs);
 
 const iconPath = `/assets/${version}/docker-icon.svg`;
 const githubIconPath = `/assets/${version}/github-icon.svg`;
@@ -174,7 +176,6 @@ const html = sourceHtml
   .replaceAll('/fonts/', `/assets/${version}/fonts/`)
   .replaceAll('/app.css', outputFor('src/client/styles/index.css'))
   .replaceAll('/app.bundle.js', outputFor('src/client/bootstrap.js'))
-  .replaceAll('/image-export-worker.js', outputFor('src/client/features/download/image-export-worker.js'))
   .replaceAll('/docker-icon.svg', iconPath)
   .replaceAll('/github-icon.svg', githubIconPath)
   .replaceAll('/converter-licenses.txt', `/assets/${version}/converter-licenses.txt`)

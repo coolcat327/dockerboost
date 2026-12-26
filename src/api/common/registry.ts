@@ -1,13 +1,6 @@
-import type { Env, RegistrySource } from './types';
-import { registrySource, registrySources } from './sources';
+import type { RegistrySource } from './types';
+import { AUTO_SOURCE, registrySource } from './sources';
 import { HttpError } from './errors';
-
-export const OCI_ACCEPT = [
-  "application/vnd.oci.image.index.v1+json",
-  "application/vnd.oci.image.manifest.v1+json",
-  "application/vnd.docker.distribution.manifest.list.v2+json",
-  "application/vnd.docker.distribution.manifest.v2+json"
-].join(", ");
 
 type RegistryPath = string | ((source: RegistrySource) => string);
 
@@ -24,38 +17,47 @@ export function proxyHeaders(request: Request) {
   return headers;
 }
 
-export async function registryFetch(env: Env, path: string, init: RequestInit = {}, sourceId?: string) {
-  const source = sourceId ? registrySource(env, sourceId) : registrySources(env)[0];
+export async function registryFetch(source: RegistrySource, path: string, init: RequestInit) {
   const url = new URL(path, source.url);
   try {
-    return await fetch(url, { ...init, headers: init.headers, redirect: "follow" });
+    return await fetch(url, { ...init, redirect: "follow" });
   } catch (error) {
     if (init.signal?.aborted) throw error;
     throw new HttpError('镜像源不可用', 502);
   }
 }
 
-async function publicFetchFromSource(env: Env, path: RegistryPath, init: RequestInit, source: RegistrySource) {
+async function publicFetchFromSource(path: RegistryPath, init: RequestInit, source: RegistrySource) {
   const sourcePath = pathForSource(path, source);
-  const response = await registryFetch(env, sourcePath, init, source.id);
+  const response = await registryFetch(source, sourcePath, init);
   if (response.status !== 401) return response;
   const challenge = response.headers.get("www-authenticate") || "";
   const realm = challenge.match(/realm="([^"]+)"/)?.[1];
   if (!realm) return response;
-  const tokenUrl = new URL(realm);
-  for (const [, key, value] of challenge.matchAll(/(service|scope)="([^"]+)"/g)) tokenUrl.searchParams.set(key, value);
-  const tokenResponse = await fetch(tokenUrl, { signal: init.signal });
-  if (!tokenResponse.ok) {
-    void tokenResponse.body?.cancel().catch(() => {});
-    return response;
+  let value;
+  try {
+    value = await challengeToken(realm, challenge, init.signal);
+  } catch (error) {
+    void response.body?.cancel().catch(() => {});
+    throw error;
   }
-  const token = await tokenResponse.json<{ token?: string; access_token?: string }>();
-  const value = token.token || token.access_token;
   if (!value) return response;
   void response.body?.cancel().catch(() => {});
   const headers = new Headers(init.headers ?? {});
   headers.set("authorization", `Bearer ${value}`);
-  return registryFetch(env, sourcePath, { ...init, headers }, source.id);
+  return registryFetch(source, sourcePath, { ...init, headers });
+}
+
+async function challengeToken(realm: string, challenge: string, signal?: AbortSignal | null) {
+  const tokenUrl = new URL(realm);
+  for (const [, key, value] of challenge.matchAll(/(service|scope)="([^"]+)"/g)) tokenUrl.searchParams.set(key, value);
+  const tokenResponse = await fetch(tokenUrl, { signal });
+  if (!tokenResponse.ok) {
+    void tokenResponse.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  const token = await tokenResponse.json<{ token?: string; access_token?: string }>();
+  return token.token || token.access_token;
 }
 
 function tagged(response: Response, source: RegistrySource) {
@@ -65,22 +67,23 @@ function tagged(response: Response, source: RegistrySource) {
 }
 
 const HEDGE_DELAY_MS = 350;
-type Attempt = { source: RegistrySource; controller: AbortController; promise: Promise<{ source: RegistrySource; response?: Response; status?: number }> };
+type Attempt = { controller: AbortController; promise: Promise<{ source: RegistrySource; response?: Response; status?: number }> };
 
-async function hedgedPublicFetch(env: Env, path: RegistryPath, init: RequestInit, sources: RegistrySource[]) {
-  const active = new Map<string, Attempt>();
+async function hedgedPublicFetch(path: RegistryPath, init: RequestInit, sources: RegistrySource[]) {
+  const active = new Map<RegistrySource, Attempt>();
   let next = 0;
   let batchSize = 1;
-  let settled = false;
   const launch = (source: RegistrySource) => {
     const controller = new AbortController();
-    const promise = publicFetchFromSource(env, path, { ...init, signal: controller.signal }, source)
+    // Keep the winning stream linked to the client after the header race ends.
+    const signal = init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal;
+    const promise = publicFetchFromSource(path, { ...init, signal }, source)
       .then((response) => {
-        if (settled || !response.ok) void response.body?.cancel().catch(() => {});
+        if (!response.ok) void response.body?.cancel().catch(() => {});
         return response.ok ? { source, response } : { source, status: response.status };
       })
       .catch(() => ({ source, status: 502 }));
-    active.set(source.id, { source, controller, promise });
+    active.set(source, { controller, promise });
   };
   const launchBatch = () => {
     const limit = Math.min(sources.length, next + batchSize);
@@ -88,8 +91,6 @@ async function hedgedPublicFetch(env: Env, path: RegistryPath, init: RequestInit
     batchSize *= 2;
   };
   const failures: number[] = [];
-  const abort = () => { for (const attempt of active.values()) attempt.controller.abort(); };
-  init.signal?.addEventListener('abort', abort, { once: true });
   try {
     if (init.signal?.aborted) throw init.signal.reason;
     launchBatch();
@@ -107,12 +108,8 @@ async function hedgedPublicFetch(env: Env, path: RegistryPath, init: RequestInit
         launchBatch();
         continue;
       }
-      active.delete(result.source.id);
-      if (result.response) {
-        settled = true;
-        for (const attempt of active.values()) attempt.controller.abort();
-        return tagged(result.response, result.source);
-      }
+      active.delete(result.source);
+      if (result.response) return tagged(result.response, result.source);
       failures.push(result.status || 502);
       if (!active.size && next < sources.length) launchBatch();
     }
@@ -120,16 +117,20 @@ async function hedgedPublicFetch(env: Env, path: RegistryPath, init: RequestInit
     const status = failures.every((value) => value === 404) ? 404 : failures.some((value) => value === 504) ? 504 : 502;
     return new Response(status === 404 ? "Image not found in configured sources" : "Configured image sources are unavailable", { status });
   } finally {
-    init.signal?.removeEventListener('abort', abort);
+    // A losing request may already have returned headers before the winner was chosen.
+    for (const { controller, promise } of active.values()) {
+      controller.abort();
+      void promise.then(({ response }) => response?.body?.cancel()).catch(() => {});
+    }
   }
 }
 
-export async function registryPublicFetch(env: Env, path: RegistryPath, init: RequestInit = {}, sourceId = "auto") {
-  if (sourceId !== "auto") {
-    const source = registrySource(env, sourceId);
-    return tagged(await publicFetchFromSource(env, path, init, source), source);
+export async function registryPublicFetch(sources: RegistrySource[], path: RegistryPath, init: RequestInit = {}, sourceId = AUTO_SOURCE) {
+  if (sourceId !== AUTO_SOURCE) {
+    const source = registrySource(sources, sourceId);
+    return tagged(await publicFetchFromSource(path, init, source), source);
   }
-  return hedgedPublicFetch(env, path, init, registrySources(env));
+  return hedgedPublicFetch(path, init, sources);
 }
 
 export function passthrough(response: Response) {

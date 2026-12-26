@@ -1,4 +1,9 @@
 import { createTarPacker } from 'modern-tar';
+import { writeOpfsFile } from './opfs-file-writer.js';
+
+export function createTarFile(directory, filename, entries, options) {
+  return writeOpfsFile(directory, filename, writable => writeArchive(writable, entries, options), options);
+}
 
 // The library owns TAR headers, PAX records, padding and end markers.
 // The caller still owns the OPFS writable's close/abort transaction.

@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 const { outputFiles } = await build({
   stdin: {
-    contents: "export * from './src/api/routes/install/docker/handlers'; export { resetComposeVersionCache } from './src/api/routes/install/docker/releases'; export { composeHistory } from './src/api/routes/install/docker/compose-versions';",
+    contents: "export * from './src/api/routes/install/docker/handlers'; export { resetComposeVersionCache } from './src/api/routes/install/docker/releases'; export { composeHistory } from './src/api/routes/install/versions';",
     resolveDir: process.cwd()
   },
   bundle: true, write: false, format: 'esm', platform: 'neutral'
@@ -56,8 +56,8 @@ test('catalog resolves Compose via a manual 302 redirect, merges history, and ca
     return new Response('<a href="docker-28.1.1.tgz"></a>');
   });
   const expectedVersions = ['5.9.0', ...composeHistory];
-  assert.deepEqual(await (await req('catalog?arch=armhf')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
-  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=armhf')).json(), { docker: ['28.1.1'], composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], composeVersions: expectedVersions });
   assert.equal(githubHits, 1);
 });
 
@@ -78,8 +78,8 @@ test('catalog falls back to Homebrew when GitHub returns 429', async t => {
     return new Response('<a href="docker-28.1.1.tgz"></a>');
   });
   const expectedVersions = ['5.9.2', ...composeHistory];
-  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: '5.9.2', composeVersions: expectedVersions });
-  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], compose: '5.9.2', composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], composeVersions: expectedVersions });
   assert.equal(githubHits, 1);
   assert.equal(brewHits, 1);
 });
@@ -100,8 +100,8 @@ test('catalog falls back to maintained Compose history when all upstreams fail a
     }
     return new Response('<a href="docker-28.1.1.tgz"></a>');
   });
-  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: composeHistory[0], composeVersions: [...composeHistory] });
-  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], compose: composeHistory[0], composeVersions: [...composeHistory] });
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], composeVersions: [...composeHistory] });
+  assert.deepEqual(await (await req('catalog?arch=aarch64')).json(), { docker: ['28.1.1'], composeVersions: [...composeHistory] });
   assert.equal(githubHits, 1);
   assert.equal(brewHits, 1);
 });
@@ -121,10 +121,10 @@ test('catalog keeps the last cached Compose version when a refresh hits 429 on a
     return new Response('<a href="docker-28.1.1.tgz"></a>');
   });
   const expectedVersions = ['5.9.0', ...composeHistory];
-  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], composeVersions: expectedVersions });
   phase = 'rate-limit';
   t.mock.timers.tick(30 * 60 * 1000 + 1);
-  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], compose: '5.9.0', composeVersions: expectedVersions });
+  assert.deepEqual(await (await req('catalog?arch=x86_64')).json(), { docker: ['28.1.1'], composeVersions: expectedVersions });
 });
 test('asset returns upstream stream without buffering', async t => {
   const upstream = new Response('binary');

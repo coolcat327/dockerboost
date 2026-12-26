@@ -1,16 +1,20 @@
-import { batchInputIssue } from '../../common/batch-input-issue.js';
+import { candidateKey } from '../../common/batch-images.js';
+import { batchUpdate, bindBatchCandidates } from '../../common/batch-candidates.js';
 import { createBatchQueue } from './batch-queue.js';
 import { createDownloadProgress } from '../../common/download-progress.js';
-import { parseBatchImages } from '../../common/batch-images.js';
 import { batchCommands } from './terminal-commands.js';
-import { createImageSelection } from '../../common/image-selection.js';
-import { createSelectionStore } from '../../common/selection-store.js';
-import { bindComposeInput } from '../../common/compose-input.js';
-import { exportArchiveWithRetry } from './export-archive.js';
-import { matchBatchPlatform } from '../../common/batch-platform.js';
-import { copyLink } from '../../common/share-link.js';
+import { batchCommandStatus, createBatchSelection } from '../../common/batch-selection.js';
+import { downloadImage } from './image-export-client.js';
+import { shareFragment } from '../../common/share-link.js';
 import { encodeQueueShare, restoreQueueShare } from './queue-share.js';
 import { batchMessages as words } from './messages.js';
+
+const stateLabels = {
+  idle: ['待下载', 'Ready'], queued: ['排队中', 'Queued'], running: ['下载中', 'Downloading'],
+  done: ['已保存', 'Saved'], failed: ['失败', 'Failed'], stopped: ['已停止', 'Stopped']
+};
+const isActive = job => job.state === 'queued' || job.state === 'running';
+const canStart = job => job.ready && (!job.state || job.state === 'stopped');
 
 export function initBatch({ panel, locale, messages, flash, singleBusy, selectionStore, sharedBatchHash }) {
   const single = document.createElement('div');
@@ -61,68 +65,64 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
   panel.append(single, batch);
   const $ = selector => batch.querySelector(selector);
 
-  let rows = [], jobs = [], english = false, issues = [], sharing = false;
-  const issueText = value => batchInputIssue(value, english);
+  const jobsByKey = new Map();
+  let english = false, sharing = false;
   const entryFor = row => ({ image: row.image, platform: row.platform || '', source: 'auto' });
-  const candidateKey = row => JSON.stringify([row.image, row.platform || '']);
   const keyFor = entry => JSON.stringify([entry.image, entry.platform, entry.source]);
-  function update() {
-    const jobsByCandidate = new Map(jobs.map(job => [job.candidateKey, job]));
-    for (const row of rows) {
-      const job = jobsByCandidate.get(candidateKey(row));
-      const added = !!job;
-      row.download.disabled = added && ['queued', 'running'].includes(job.state);
-      const actionLabel = words[added ? 'removeFromQueue' : 'add'][english ? 1 : 0];
-      row.downloadLabel.textContent = actionLabel;
-      row.download.title = actionLabel;
-      row.download.setAttribute('aria-pressed', String(added));
-      row.download.setAttribute('aria-label', `${actionLabel} ${row.image}`);
-      row.label.classList.toggle('is-added', added);
+  const renderCandidates = bindBatchCandidates({
+    batch, jobs: jobsByKey, add: addSelected, remove: removeJob
+  });
+  const update = batchUpdate(render);
+  let commandEntries = [];
+  function render(changed) {
+    const jobs = [...jobsByKey.values()];
+    renderCandidates(english, words.add[english ? 1 : 0], words.removeFromQueue[english ? 1 : 0]);
+    const blocked = batchCommandStatus(jobs);
+    const entries = blocked ? [] : jobs.map(job => job.entry);
+    // Queue transitions keep the same resolved entries and do not change the command.
+    if (!entries.length || entries.length !== commandEntries.length || entries.some((entry, i) => entry !== commandEntries[i])) {
+      commandEntries = entries;
+      const command = blocked ? locale()[blocked] : entries.length ? batchCommands(entries, location.origin) : words.commandEmpty[english ? 1 : 0];
+      const output = $('[data-command]');
+      if (output.textContent !== command) output.textContent = command;
+      $('[data-action=copy]').disabled = !entries.length;
     }
-    const readyJobs = jobs.filter(job => job.ready);
-    $('[data-command]').textContent = readyJobs.length ? batchCommands(readyJobs.map(job => job.entry), location.origin) : words.commandEmpty[english ? 1 : 0];
-    $('[data-action=copy]').disabled = !readyJobs.length;
     const downloadButton = $('[data-action=download]');
     downloadButton.textContent = words[queue.busy ? 'stop' : 'download'][english ? 1 : 0];
     downloadButton.classList.toggle('is-stoppable', queue.busy);
-    downloadButton.disabled = !queue.busy && !jobs.some(job => job.ready && (!job.state || job.state === 'stopped'));
-    $('[data-action=add-all]').hidden = !rows.length;
-    $('[data-action=add-all]').disabled = rows.every(row => jobsByCandidate.has(candidateKey(row)));
-    $('[data-selection-empty]').hidden = rows.length > 0;
+    downloadButton.disabled = !queue.busy && !jobs.some(canStart);
     $('[data-queue-empty]').hidden = jobs.length > 0;
     $('[data-queue-count]').textContent = jobs.length;
-    const done = jobs.filter(row => row.state === 'done').length;
-    const failed = jobs.filter(row => row.state === 'failed').length;
-    const unresolved = jobs.filter(row => row.resolveError && !row.resolving && row.state !== 'failed').length;
-    const running = jobs.filter(row => row.state === 'running').length;
-    $('[data-summary]').textContent = jobs.length ? (english ? `${running} active · ${done} saved · ${failed + unresolved} failed` : `${running} 下载中 · ${done} 已保存 · ${failed + unresolved} 失败`) : '';
-    $('[data-action=reparse]').disabled = queue.busy || !jobs.length || jobs.some(job => job.resolving);
-    $('[data-action=share]').disabled = sharing || !jobs.length;
-    const unsupported = jobs.filter(job => job.platforms?.length && job.preferredPlatform && !matchBatchPlatform(job.platforms, job.preferredPlatform)).length;
-    $('[data-platform-feedback]').textContent = unsupported ? (english ? `${unsupported} image(s) do not support the selected architecture. Choose another architecture for those tasks.` : `${unsupported} 个镜像不支持所选架构，请为对应任务选择其他架构。`) : '';
+    let done = 0, failed = 0, running = 0, unsupported = 0;
     for (const row of jobs) {
       const state = row.state || 'idle';
-      const labels = { idle: ['待下载','Ready'], queued:['排队中','Queued'], running:['下载中','Downloading'], done:['已保存','Saved'], failed:['失败','Failed'], stopped:['已停止','Stopped'] };
-      row.sourceSelect.disabled = ['queued', 'running'].includes(state);
-      row.platformSelect.disabled = row.sourceSelect.disabled || row.resolving || !row.platforms?.length;
-      row.action.disabled = row.resolving || (!['queued', 'running'].includes(state) && !row.ready && !row.resolveError);
+      const active = isActive(row);
+      if (state === 'done') done++;
+      if (state === 'running') running++;
+      if (state === 'failed' || (row.resolveError && !row.resolving)) failed++;
+      if (row.resolveError?.kind === 'unsupported') unsupported++;
+      if (!changed.has(row)) continue;
+      row.selection.select.disabled = active || row.resolving || (!row.ready && row.resolveError?.kind !== 'unsupported');
+      row.action.disabled = row.resolving || (!active && !row.ready && !row.resolveError);
       row.status.dataset.state = row.resolving ? 'resolving' : row.resolveError ? 'failed' : state;
-      row.status.textContent = row.resolving ? words.resolving[english ? 1 : 0] : row.resolveError ? [words[row.resolveError.kind][english ? 1 : 0], row.resolveError.detail].filter(Boolean).join(' · ') : `${labels[state][english ? 1 : 0]}${row.error && state === 'failed' ? ` · ${row.error}` : ''}`;
+      row.status.textContent = row.resolving ? words.resolving[english ? 1 : 0] : row.resolveError ? [words[row.resolveError.kind][english ? 1 : 0], row.resolveError.detail].filter(Boolean).join(' · ') : `${stateLabels[state][english ? 1 : 0]}${row.error && state === 'failed' ? ` · ${row.error}` : ''}`;
       row.status.title = row.status.textContent;
-      row.action.textContent = ['queued','running'].includes(state) ? (english ? 'Stop' : '停止') : row.resolveError ? words.resolveAgain[english ? 1 : 0] : state === 'idle' || state === 'stopped' ? (english ? 'Download' : '下载') : (english ? 'Redownload' : '重新下载');
-      row.remove.disabled = ['queued', 'running'].includes(state);
+      row.action.textContent = active ? (english ? 'Stop' : '停止') : row.resolveError ? words.resolveAgain[english ? 1 : 0] : state === 'idle' || state === 'stopped' ? (english ? 'Download' : '下载') : (english ? 'Redownload' : '重新下载');
+      row.remove.disabled = active;
       row.remove.textContent = english ? 'Remove' : '移除';
       row.remove.title = row.remove.textContent;
       row.remove.setAttribute('aria-label', `${row.remove.title} ${row.image}`);
-      row.action.classList.toggle('is-stoppable', ['queued', 'running'].includes(state));
+      row.action.classList.toggle('is-stoppable', active);
       row.action.setAttribute('aria-label', `${row.action.textContent} ${row.image}`);
     }
-
+    $('[data-summary]').textContent = jobs.length ? (english ? `${running} active · ${done} saved · ${failed} failed` : `${running} 下载中 · ${done} 已保存 · ${failed} 失败`) : '';
+    $('[data-action=reparse]').disabled = queue.busy || !jobs.length || jobs.some(job => job.resolving);
+    $('[data-action=share]').disabled = sharing || !jobs.length;
+    $('[data-platform-feedback]').textContent = unsupported ? (english ? `${unsupported} image(s) do not support the selected architecture. Choose another architecture for those tasks.` : `${unsupported} 个镜像不支持所选架构，请为对应任务选择其他架构。`) : '';
   }
   function language(en) {
     english = en;
-    if (issues.length) $('[data-errors]').textContent = issues.map(issueText).join('\n');
-    jobs.forEach(row => { row.progress.setLanguage(en ? 'en' : 'zh-CN'); row.selection?.setLanguage(); row.sourceLabel.textContent = messages().source; row.platformLabel.textContent = messages().architecture; row.platformSelect.setAttribute('aria-label', `${messages().architecture} ${row.image}`); });
+    jobsByKey.forEach(row => { row.progress.setLanguage(en ? 'en' : 'zh-CN'); row.selection.setLanguage(); update(row); });
     modes.setAttribute('aria-label', en ? 'Download mode' : '下载模式');
     modes.children[0].textContent = en ? 'Single' : '单个';
     modes.children[1].textContent = en ? 'Batch' : '批量';
@@ -139,140 +139,63 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
     single.hidden = !!index; batch.hidden = !index;
     [...modes.children].forEach((item, i) => item.setAttribute('aria-pressed', String(i === index)));
   }));
-  function clear() { rows = []; issues = []; $('[data-errors]').textContent = ''; $('[data-list]').replaceChildren(); update(); }
-  function parseInput() {
-    clear();
-    if (!$('#compose-input').value.trim()) return;
-    try {
-      const parsed = parseBatchImages($('#compose-input').value);
-      issues = parsed.issues;
-      $('[data-errors]').textContent = issues.map(issueText).join('\n');
-      for (const entry of parsed.images) {
-        const label = document.createElement('div'); label.className = 'batch-candidate';
-        const name = document.createElement('span'); name.className = 'batch-image-name';
-        const title = document.createElement('strong'); title.textContent = entry.image; title.title = entry.image;
-        const detail = document.createElement('small'); detail.textContent = entry.platform || '';
-        name.append(title, detail);
-        const badge = document.createElement('span'); badge.className = 'batch-enqueued-mark'; badge.setAttribute('aria-hidden', 'true');
-        const download = document.createElement('button'); download.type = 'button'; download.className = 'generate-button button-secondary batch-queue-toggle';
-        const downloadLabel = document.createElement('span'); downloadLabel.className = 'batch-toggle-label'; download.append(downloadLabel);
-        label.append(badge, name, download); $('[data-list]').append(label);
-        const candidate = { ...entry, label, download, downloadLabel };
-        rows.push(candidate);
-        download.addEventListener('click', () => {
-          const job = jobs.find(job => job.candidateKey === candidateKey(candidate));
-          if (job) removeJob(job); else addSelected([candidate]);
-        });
-      }
-      update();
-
-    } catch (error) { issues = [error.message]; $('[data-errors]').textContent = issues.map(issueText).join('\n'); }
-  }
-  bindComposeInput({ input: $('#compose-input'), upload: $('input[type=file]'),
-    onChange: clear, onParse: parseInput,
-    onError: error => { clear(); issues = [error.message]; $('[data-errors]').textContent = issues.map(issueText).join('\n'); }
-  });
-  $('[data-action=add-all]').addEventListener('click', () => addSelected(rows));
   $('[data-platform]').addEventListener('change', () => {
-    for (const job of jobs.filter(job => !['running', 'queued'].includes(job.state))) {
-      job.preferredPlatform = $('[data-platform]').value || job.declaredPlatform;
-      applyPlatform(job);
+    for (const job of jobsByKey.values()) {
+      if (isActive(job)) continue;
+      job.selection.choose($('[data-platform]').value || job.declaredPlatform);
     }
     update();
   });
   const shareError = error => words[error.message === 'SHARE_TOO_LARGE' ? 'shareLarge' : error.message === 'SHARE_UNSUPPORTED' ? 'shareUnsupported' : 'shareInvalid'][english ? 1 : 0];
   $('[data-action=share]').addEventListener('click', async () => {
-    if (sharing || !jobs.length) return;
-    const entries = jobs.map(job => ({ image: job.image, platform: job.ready ? job.entry.platform : job.preferredPlatform || job.declaredPlatform || '' }));
+    if (sharing || !jobsByKey.size) return;
+    const entries = [...jobsByKey.values()].map(job => ({ image: job.image, platform: job.ready ? job.entry.platform : job.selection.preferred || job.declaredPlatform || '' }));
     sharing = true; update();
     try {
-      const url = new URL(location.href);
-      url.hash = await encodeQueueShare(entries);
-      const copied = await copyLink(url.href, messages);
-      flash(copied ? messages().shareCopied : messages().shareGenerated);
+      await shareFragment(await encodeQueueShare(entries), messages, flash);
     } catch (error) { flash(error.message?.startsWith('SHARE_') ? shareError(error) : error.message || messages().shareFailed); }
     finally { sharing = false; update(); }
   });
   const queue = createBatchQueue(async (row, signal) => {
     const entry = row.entry;
     try {
-      signal.throwIfAborted();
-      const image = row.selection.resolve();
-      const source = row.selection.current().resolvedSource;
-      const result = await exportArchiveWithRetry({ image, platform: entry.platform, source, label: entry.image, progress: row.progress, signal });
-      row.progress.complete({ filename: result.filename, size: result.archive.size });
+      await downloadImage({
+        image: row.resolvedImage, platform: entry.platform, source: entry.source,
+        label: entry.image, progress: row.progress, signal
+      });
     } catch (error) {
       if (!signal.aborted && error?.code === 'PLATFORM_CHANGED') { row.ready = false; row.resolveError = { kind: 'resolveFailed', detail: error.message }; }
       row.progress.fail(error, signal.aborted); throw error;
     }
   }, update);
-  function enqueue(row) {
-    if (!row.ready || ['running', 'queued'].includes(row.state)) return;
-    if (jobs.some(job => job !== row && ['running', 'queued'].includes(job.state) && keyFor(job.entry) === keyFor(row.entry))) return;
-    queue.add(row);
-  }
-  function applyPlatform(job) {
-    if (!job.platforms?.length) return;
-    const preferred = job.preferredPlatform;
-    const platform = preferred ? matchBatchPlatform(job.platforms, preferred)
-      : (job.platforms.includes(job.platformSelect.value) ? job.platformSelect.value : job.platforms[0]);
-    job.platformSelect.value = platform;
-    job.ready = !!job.platformSelect.value;
-    // Unsupported bulk/Compose platforms must not silently fall back to another architecture.
-    job.resolveError = job.ready ? null : { kind: 'unsupported' };
-    const entry = { image: job.selection.resolve().original, platform: job.platformSelect.value, source: job.selection.current().resolvedSource };
-    if (keyFor(entry) !== keyFor(job.entry)) { job.state = undefined; job.progress.clear(); }
-    job.entry = entry;
-    update();
-  }
-  function initJobSelection(job, controls) {
-    job.sourceSelect = controls.querySelector('.source-fields select');
-    job.platformSelect = controls.querySelector('.architecture-fields select');
-    job.sourceLabel = controls.querySelector('.source-fields label');
-    job.platformLabel = controls.querySelector('.architecture-fields label');
-    const id = `batch-task-${++taskSequence}`;
-    job.sourceSelect.id = `${id}-source`; job.sourceLabel.htmlFor = job.sourceSelect.id;
-    job.platformSelect.id = `${id}-platform`; job.platformLabel.htmlFor = job.platformSelect.id;
-    job.platformSelect.setAttribute('aria-label', `${messages().architecture} ${job.image}`);
-    job.sourceLabel.textContent = messages().source; job.platformLabel.textContent = messages().architecture;
-    const store = createSelectionStore();
-    store.update({ image: job.image, source: 'auto' });
-    store.lookupSources = () => selectionStore.lookupSources();
-    const reset = () => {
-      job.ready = false; job.resolving = true; job.resolveError = null; job.platforms = [];
-      job.state = undefined; job.progress.clear(); update();
-    };
-    job.selection = createImageSelection({ panel: controls, locale, messages, flash: () => { job.resolving = false; job.ready = false; job.resolveError = { kind: 'resolveFailed' }; update(); }, store,
-      onLoading: reset, onReset: reset,
-      onReady: () => {
-        job.resolving = false;
-        const available = [...job.platformSelect.options].map(option => option.value);
-        job.platforms = available.filter(Boolean);
-        for (const option of job.platformSelect.options) if (option.value) option.textContent = option.value.replace(/^linux\//, '');
-        if (!job.platforms.length) { job.resolveError = { kind: 'resolveFailed' }; update(); return; }
-        applyPlatform(job);
-      },
-      onError: error => { job.resolving = false; job.ready = false; job.resolveError = { kind: 'resolveFailed', detail: error.message }; update(); }
-    });
-    job.selection.onPlatformChange(() => { job.preferredPlatform = job.platformSelect.value; applyPlatform(job); });
-    job.selection.init();
+  function enqueue(rows) {
+    // Different Compose preferences may resolve to the same download.
+    const submitted = new Set();
+    for (const job of jobsByKey.values()) {
+      if (isActive(job)) submitted.add(keyFor(job.entry));
+    }
+    for (const row of rows) {
+      if (!row.ready || isActive(row)) continue;
+      const key = keyFor(row.entry);
+      if (submitted.has(key)) continue;
+      submitted.add(key);
+      queue.add(row);
+    }
   }
   function reparse(job) {
-    if (job.resolving || ['running', 'queued'].includes(job.state)) return;
-    job.ready = false; job.resolving = true; job.resolveError = null;
-    job.state = undefined; job.error = ''; job.progress.clear(); update();
-    void job.selection.reloadSources();
+    if (!job.resolving && !isActive(job)) void job.selection.load(true);
   }
   function removeJob(job, restoreFocus = false) {
-    if (['running', 'queued'].includes(job.state)) return;
+    if (isActive(job)) return;
+    const jobs = [...jobsByKey.values()];
     const index = jobs.indexOf(job);
     job.selection.dispose();
-    jobs = jobs.filter(item => item !== job);
+    jobsByKey.delete(job.candidateKey);
     job.card.remove();
     update();
     flash(`${words.removed[english ? 1 : 0]} · ${job.image}`);
     if (restoreFocus) {
-      const next = jobs.slice(index).find(item => !item.remove.disabled)
+      const next = jobs.slice(index + 1).find(item => !item.remove.disabled)
         || jobs.slice(0, index).reverse().find(item => !item.remove.disabled);
       (next?.remove || $('#batch-queue-title')).focus({ preventScroll: true });
     }
@@ -282,7 +205,8 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
     let added = 0;
     for (const candidate of candidates) {
       const entry = entryFor(candidate);
-      if (jobs.some(job => job.candidateKey === candidateKey(candidate))) continue;
+      const key = candidateKey(candidate);
+      if (jobsByKey.has(key)) continue;
       const card = document.createElement('div'); card.className = 'batch-image'; card.setAttribute('role', 'row');
       const name = document.createElement('div'); name.className = 'batch-image-name'; name.setAttribute('role', 'cell');
       const title = document.createElement('strong'); title.textContent = entry.image; title.title = entry.image;
@@ -299,16 +223,30 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
       progressRow.classList.add('transfer-compact');
       const progress = createDownloadProgress({ compact: true, row: progressRow, status: progressStatus, detail: progressRow.querySelector('.transfer-detail'), metrics: progressRow.querySelector('.transfer-metrics'), track, fill: track.querySelector('.download-progress-fill'), icon: track.querySelector('.download-progress-icon') });
       progress.clear(); progress.setLanguage(english ? 'en' : 'zh-CN');
-      const controls = document.createElement('div'); controls.className = 'batch-task-selection';
-      controls.innerHTML = '<div class="image-fields" hidden><input></div><div class="source-fields" hidden><label></label><select></select></div><div class="architecture-fields" role="cell"><label></label><select></select></div>';
       const progressCell = document.createElement('div'); progressCell.className = 'batch-progress-cell'; progressCell.setAttribute('role', 'cell');
       progressCell.append(status, progressRow);
-      card.append(name, controls, progressCell, actions);
+      const job = { image: entry.image, entry, candidateKey: key, declaredPlatform: candidate.platform || '', status, action, remove, progress, card };
+      job.selection = createBatchSelection({
+        image: job.image, id: `batch-task-${++taskSequence}-platform`, preferred: $('[data-platform]').value || job.declaredPlatform,
+        catalog: selectionStore, locale, messages,
+        changed({ image, platform, resolving, error, unsupported }) {
+          job.resolving = !!resolving;
+          job.ready = !!platform;
+          job.resolveError = unsupported ? { kind: 'unsupported' } : error ? { kind: 'resolveFailed', detail: error } : null;
+          const next = image && { image: image.original, platform, source: image.source };
+          if (resolving || (next && keyFor(next) !== keyFor(job.entry))) {
+            job.state = undefined; job.error = ''; progress.clear();
+          }
+          if (next) { job.entry = next; job.resolvedImage = image; }
+          update(job);
+        }
+      });
+      name.append(job.selection.sourceInfo);
+      card.append(name, job.selection.controls, progressCell, actions);
       $('[data-queue-list]').append(card);
-      const job = { image: entry.image, entry, candidateKey: candidateKey(candidate), declaredPlatform: candidate.platform || '', preferredPlatform: $('[data-platform]').value || candidate.platform || '', status, action, remove, progress, card };
-      jobs.push(job); added++;
-      initJobSelection(job, controls);
-      action.addEventListener('click', () => { if (['running', 'queued'].includes(job.state)) queue.stop(job); else if (job.resolveError) reparse(job); else enqueue(job); });
+      jobsByKey.set(key, job); added++;
+      void job.selection.load();
+      action.addEventListener('click', () => { if (isActive(job)) queue.stop(job); else if (job.resolveError) reparse(job); else enqueue([job]); });
       remove.addEventListener('click', () => removeJob(job, true));
     }
     update();
@@ -316,11 +254,11 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
   }
   $('[data-action=download]').addEventListener('click', () => {
     if (queue.busy) queue.stopAll();
-    else jobs.filter(row => row.ready && (!row.state || row.state === 'stopped')).forEach(enqueue);
+    else enqueue([...jobsByKey.values()].filter(canStart));
   });
   $('[data-action=reparse]').addEventListener('click', () => {
-    if (queue.busy || jobs.some(job => job.resolving)) return;
-    jobs.forEach(reparse);
+    if (queue.busy || [...jobsByKey.values()].some(job => job.resolving)) return;
+    jobsByKey.forEach(reparse);
   });
 
   language(false);

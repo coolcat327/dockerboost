@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeArchive } from '../src/client/features/download/archive-format.js';
+import { writeArchive } from '../src/client/common/tar-writer.js';
 
 test('stopping archive packing cancels the payload stream and skips remaining entries', async () => {
   const controller = new AbortController();

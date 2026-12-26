@@ -1,8 +1,10 @@
-import { buildVersion, downloadRequestUrl, staticAssetUrl } from '../../../common/download-cache-policy.js';
+import { validK3sRelease, validHelmRelease } from '../../../../common/install-versions.js';
+import { fillVersions, loadCatalog, loadToolkit } from '../resources.js';
+import { buildVersion, staticAssetUrl } from '../../../common/download-cache-policy.js';
 import { shellQuote } from '../../../common/shell-quote.js';
 import { createDownloadProgress } from '../../../common/download-progress.js';
 import { downloadBundle } from '../download.js';
-import { bundlePlan, terminalConfiguration, createPlan, templateDefaults, validRelease, validHelmRelease } from './bundle.js';
+import { bundlePlan, terminalConfiguration, createPlan, templateDefaults } from './bundle.js';
 import { expandNodes, ipv4, network } from './nodes.js';
 import { bindGroups } from './groups.js';
 import { shareInstallConfig } from '../share.js';
@@ -59,7 +61,7 @@ const toggle = option('true', 'yes') + option('false', 'no');
 function field(key, options, attrs = '', help = '') {
   const id = `id="k3s-${key}" name="${key}"`;
   return `<div class="${options ? 'source' : 'image'}-fields"><label for="k3s-${key}" data-label="${key}"></label>
-    ${options ? `<select ${id} required ${attrs}>${options}</select>` : `<input ${id} spellcheck="false" ${attrs}>`}${help}</div>`;
+    ${options ? `<select ${id} ${key === "release" ? "" : "required"} ${attrs}>${options}</select>` : `<input ${id} spellcheck="false" ${attrs}>`}${help}</div>`;
 }
 
 export function initK3s(panel, { flash = () => {}, shared } = {}) {
@@ -183,21 +185,16 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     fields.helm.disabled = !!controller;
     for (const option of fields.helm.options) {
       if (option.value === 'none') option.textContent = text.noHelm;
-      if (!option.value) option.textContent = text[helmState] || text.helmUnavailable;
+      if (!option.value) option.textContent = selectedHelm + ' · ' + (text[helmState] || text.helmUnavailable);
     }
     const helmStatus = $('#k3s-helm-status');
     helmStatus.textContent = text[helmState] || '';
     helmStatus.hidden = !helmState;
     if (state) {
-      fields.release.options[0].textContent = text[state];
+      fields.release.options[0].textContent = state === 'versionUnavailable' ? selectedRelease + ' · ' + text[state] : text[state];
       progress.info(text[state]);
     }
     return options;
-  }
-  async function fetchJson(url, init) {
-    const response = await fetch(url, init);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
   }
   async function load() {
     selectedRelease = fields.release.value || selectedRelease;
@@ -205,42 +202,24 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     state = 'loading';
     render();
     try {
-      const { versions } = await fetchJson(downloadRequestUrl('/api/install/k3s/catalog'), { cache: 'no-store' });
-      if (!Array.isArray(versions) || !versions.length || !versions.every(validRelease)) throw new Error('Invalid K3s versions');
-      const choices = versions.map((value, i) => new Option(i ? value : value + ' · stable', value));
-      const missingVersion = selectedRelease && !versions.includes(selectedRelease);
-      if (missingVersion) {
-        const placeholder = new Option('', '');
-        placeholder.disabled = true;
-        choices.unshift(placeholder);
-      }
-      fields.release.replaceChildren(...choices);
-      if (missingVersion) fields.release.value = '';
-      else if (versions.includes(selectedRelease)) fields.release.value = selectedRelease;
-      selectedRelease = fields.release.value;
+      const { versions } = await loadCatalog('k3s/catalog');
+      if (!Array.isArray(versions) || !versions.length || !versions.every(validK3sRelease)) throw new Error('Invalid K3s versions');
+      const missingVersion = fillVersions(fields.release, versions, selectedRelease,
+        (value, i) => i ? value : value + ' · stable');
       state = missingVersion ? 'versionUnavailable' : '';
       progress.clear();
     } catch { state = 'error'; }
     render();
   }
   async function loadHelm() {
-    const previous = fields.helm.value;
-    if (helmState !== 'helmLoading' && previous) selectedHelm = previous;
-    const none = new Option(text.noHelm, 'none');
-    const placeholder = new Option('', '');
-    placeholder.disabled = true;
-    const requiresSelection = selectedHelm !== 'none';
-    fields.helm.replaceChildren(...(requiresSelection ? [placeholder, none] : [none]));
-    if (requiresSelection) fields.helm.value = '';
+    const helmLabel = value => value === 'none' ? text.noHelm : value;
+    fillVersions(fields.helm, ['none'], selectedHelm, helmLabel);
     helmState = 'helmLoading';
     render();
     try {
-      const { versions } = await fetchJson(downloadRequestUrl('/api/install/k3s/helm/catalog'), { cache: 'no-store' });
+      const { versions } = await loadCatalog('k3s/helm/catalog');
       if (!Array.isArray(versions) || !versions.length || !versions.every(validHelmRelease)) throw new Error('Invalid Helm versions');
-      const selected = fields.helm.value || selectedHelm;
-      const missing = selected !== 'none' && !versions.includes(selected);
-      fields.helm.replaceChildren(...(missing ? [placeholder, none] : [none]), ...versions.map(value => new Option(value, value)));
-      fields.helm.value = missing ? '' : selected;
+      const missing = fillVersions(fields.helm, ['none', ...versions], selectedHelm, helmLabel);
       helmState = missing ? 'helmUnavailable' : '';
     } catch { helmState = 'helmError'; }
     render();
@@ -275,13 +254,10 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     $('fieldset').disabled = true;
     render();
     try {
-      // Keep one generated token per download, including retries of individual assets.
-      let buildPlan;
       await downloadBundle({
         filename: bundlePlan(options).filename, progress, signal: controller.signal, text,
         async plan(signal) {
-          buildPlan ??= createPlan(options, await fetchJson(staticAssetUrl('k3s-toolkit.json'), { signal }));
-          return buildPlan();
+          return createPlan(options, await loadToolkit('k3s', signal));
         }
       });
     } catch (error) { progress.fail(error, controller.signal.aborted); }

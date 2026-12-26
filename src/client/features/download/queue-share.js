@@ -1,23 +1,21 @@
-import { queueSharePrefix } from '../../common/share-link.js';
-import { splitImageReference } from '../../../common/image-syntax.js';
+import { queueSharePrefix, maxFragmentLength } from '../../common/share-link.js';
+import { splitImageReference, validPlatform } from '../../../common/image-syntax.js';
 const maxPayloadBytes = 1024 * 1024;
-const maxFragmentLength = 64 * 1024;
 const maxQueueEntries = 1000;
-const platformPattern = /^[a-z0-9_.-]+\/[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?$/;
 
 function validateQueue(queue) {
   if (!Array.isArray(queue) || !queue.length) throw new Error('SHARE_INVALID');
   if (queue.length > maxQueueEntries) throw new Error('SHARE_TOO_LARGE');
-  const seen = new Set(), entries = [];
+  const entries = new Map();
   for (const item of queue) {
     if (!Array.isArray(item) || item.length !== 2) throw new Error('SHARE_INVALID');
-    const [image, platform] = item;
-    if (typeof image !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._/@:-]{0,511}$/.test(image) || !splitImageReference(image)
-      || typeof platform !== 'string' || platform.length > 128 || (platform && !platformPattern.test(platform))) throw new Error('SHARE_INVALID');
-    const key = JSON.stringify(item);
-    if (!seen.has(key)) { seen.add(key); entries.push({ image, platform }); }
+    const [raw, platform] = item;
+    const image = typeof raw === 'string' && raw.trim();
+    if (!splitImageReference(image) || (platform !== '' && !validPlatform(platform))) throw new Error('SHARE_INVALID');
+    const entry = [image, platform];
+    entries.set(JSON.stringify(entry), entry);
   }
-  return entries;
+  return [...entries.values()];
 }
 
 function base64url(bytes) {
@@ -28,6 +26,7 @@ function base64url(bytes) {
 
 async function readPayload(stream) {
   const reader = stream.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   const chunks = [];
   let size = 0;
   try {
@@ -35,22 +34,20 @@ async function readPayload(stream) {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > maxPayloadBytes) {
-        await reader.cancel().catch(() => {});
-        throw new Error('SHARE_TOO_LARGE');
-      }
-      chunks.push(value);
+      if (size > maxPayloadBytes) throw new Error('SHARE_TOO_LARGE');
+      chunks.push(decoder.decode(value, { stream: true }));
     }
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
   } finally { reader.releaseLock(); }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
 export async function encodeQueueShare(entries) {
-  const queue = validateQueue(entries.map(({ image, platform = '' }) => [image, platform]));
-  const json = JSON.stringify(queue.map(({ image, platform }) => [image, platform]));
+  if (entries.length > maxQueueEntries) throw new Error('SHARE_TOO_LARGE');
+  const json = JSON.stringify(validateQueue(entries.map(({ image, platform = '' }) => [image, platform])));
   const bytes = new TextEncoder().encode(json);
   if (bytes.byteLength > maxPayloadBytes) throw new Error('SHARE_TOO_LARGE');
   let fragment = `${queueSharePrefix}v=1&queue=${encodeURIComponent(json)}`;
@@ -81,5 +78,5 @@ export async function restoreQueueShare(hash) {
     const compressed = Uint8Array.from(atob(padded), char => char.charCodeAt(0));
     json = await readPayload(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')));
   }
-  return validateQueue(JSON.parse(json));
+  return validateQueue(JSON.parse(json)).map(([image, platform]) => ({ image, platform }));
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createImageSelection } from '../src/client/common/image-selection.js';
+import { restoreSharedState } from '../src/client/common/share-link.js';
 import { createSelectionStore } from '../src/client/common/selection-store.js';
 
 class Control {
@@ -249,7 +250,7 @@ test('image selection state and requests belong to each tab', async () => {
     await new Promise(setImmediate);
     assert.equal(first.current().resolvedSource, 'ghcr');
     assert.equal(secondPanel.source.value, 'auto');
-    assert.equal(second.current().resolvedSource, 'mirror-gcr');
+    assert.equal(second.current().resolvedSource, undefined, 'an idle panel has no resolved registry');
     assert.equal(secondReady, 0);
   } finally {
     Object.assign(globalThis, original);
@@ -417,7 +418,8 @@ test('shared docker pull commands resolve the image and synchronize its normaliz
     return { ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64', 'linux/arm64/v8'] }) };
   };
   const store = createSelectionStore();
-  store.update({ image: 'docker pull --platform linux/arm64 nginx:latest', source: 'auto', platform: '' });
+  const shared = restoreSharedState('#pull?image=docker%20pull%20--platform%20linux/arm64%20nginx:latest&source=auto&platform=');
+  store.update({ ...shared, platformIntent: shared.platform });
   const controls = panel();
   const selection = createImageSelection({ panel: controls, locale: () => ({ waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', noPlatforms: 'None' }), messages: () => ({ automatic: 'Auto' }), flash() {}, store });
   selection.init();
@@ -453,16 +455,17 @@ test('source catalog shares pending and successful requests and retries after fa
   assert.equal(calls, 2);
 });
 
-test('queue selection retries source loading and disposal ignores pending resolution', async () => {
+test('image selection retries source loading and disposal ignores pending resolution', async () => {
   const original = { Option: globalThis.Option, fetch: globalThis.fetch, window: globalThis.window };
   globalThis.Option = class { constructor(textContent, value) { this.textContent = textContent; this.value = value; } };
   globalThis.window = { location: { host: 'proxy.test' } };
-  let catalogCalls = 0, ready = 0, release;
-  globalThis.fetch = async url => {
+  let catalogCalls = 0, ready = 0, release, platformSignal;
+  globalThis.fetch = async (url, options) => {
     if (url === '/api/sources') {
       if (++catalogCalls === 1) throw new Error('offline');
       return { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) };
     }
+    platformSignal = options.signal;
     return new Promise(resolve => { release = () => resolve({ ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64'] }) }); });
   };
   try {
@@ -473,10 +476,12 @@ test('queue selection retries source loading and disposal ignores pending resolu
       messages: () => ({ automatic: 'Auto' }), flash: () => {}, onReady: () => ready++ });
     selection.init(); await new Promise(setImmediate);
     assert.equal(catalogCalls, 1);
-    await selection.reloadSources(); await new Promise(setImmediate);
+    const pending = selection.recheck(); await new Promise(setImmediate);
     assert.equal(catalogCalls, 2);
     assert.equal(typeof release, 'function');
-    selection.dispose(); release(); await new Promise(setImmediate);
+    selection.dispose();
+    assert.ok(platformSignal.aborted);
+    release(); await pending;
     assert.equal(ready, 0, 'removed queue jobs cannot become ready or auto-start');
   } finally { Object.assign(globalThis, original); }
 });
@@ -508,9 +513,9 @@ test('reparsing refetches platforms after success or failure while preserving ca
   selection.init(); await new Promise(setImmediate);
   assert.equal(ready, 1);
   assert.equal(controls.architecture.value, 'linux/arm64/v8');
-  await selection.reloadSources(); await new Promise(setImmediate);
+  await selection.recheck(); await new Promise(setImmediate);
   assert.equal(failed, 1, 'manual refresh must not reuse the successful platform response');
-  await selection.reloadSources(); await new Promise(setImmediate);
+  await selection.recheck(); await new Promise(setImmediate);
   assert.equal(ready, 2, 'another refresh recovers from an HTTP failure');
   assert.equal(catalogs, 1, 'all attempts retain the shared source catalog');
   assert.equal(requests.length, 3);
@@ -537,4 +542,172 @@ test('platform lookup shares in-flight requests but retries HTTP failures withou
   pending[1](Response.json({ error: 'Unavailable' }, { status: 503 }));
   assert.equal((await retry).ok, false);
   assert.equal(store.lookupPlatforms('/api/platforms?image=nginx'), newer);
+});
+
+test('shared lookups abort only after their last consumer leaves and can restart immediately', async t => {
+  const pending = [];
+  t.mock.method(globalThis, 'fetch', (_url, { signal }) => new Promise((resolve, reject) => {
+    pending.push({ signal, resolve });
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  const store = createSelectionStore();
+  const url = '/api/platforms?image=nginx';
+  const pull = new AbortController(), download = new AbortController();
+  const first = store.lookupPlatforms(url, { signal: pull.signal });
+  const second = store.lookupPlatforms(url, { signal: download.signal });
+  assert.equal(pending.length, 1);
+  pull.abort();
+  await assert.rejects(first, { name: 'AbortError' });
+  assert.equal(pending[0].signal.aborted, false);
+  download.abort();
+  assert.equal(pending[0].signal.aborted, true);
+  const retry = store.lookupPlatforms(url);
+  assert.equal(pending.length, 2);
+  await assert.rejects(second, { name: 'AbortError' });
+  pending[1].resolve(Response.json({ platforms: ['linux/amd64'] }));
+  assert.equal((await retry).ok, true);
+  assert.equal(store.lookupPlatforms(url), retry);
+});
+
+test('batch rows share the source catalog but resolve images independently', async t => {
+  const { resolvePlatforms } = await import('../src/client/common/image-selection.js');
+  const original = globalThis.window;
+  globalThis.window = { location: { host: 'proxy.test' } };
+  t.after(() => { globalThis.window = original; });
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url);
+    return url === '/api/sources'
+      ? Response.json({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub', naming: 'docker-hub' }] })
+      : Response.json({ platforms: [url.includes('nginx') ? 'linux/amd64' : 'linux/arm64'] },
+        { headers: { 'x-dockerboost-source': 'mirror-gcr' } });
+  });
+  const catalog = createSelectionStore();
+  const [first, second] = await Promise.all(['nginx', 'redis'].map(async image => {
+    const { sources } = await catalog.lookupSources();
+    return resolvePlatforms(image, sources, 'auto', new AbortController().signal);
+  }));
+  assert.equal(urls.filter(url => url === '/api/sources').length, 1);
+  assert.deepEqual(first.platforms, ['linux/amd64']);
+  assert.deepEqual(second.platforms, ['linux/arm64']);
+  assert.equal(first.image.accelerated, 'proxy.test/r/mirror-gcr/library/nginx:latest');
+  assert.equal(second.image.repository, 'library/redis');
+  assert.equal(catalog.snapshot().image, '');
+});
+
+test('batch platform changes while loading, failed lookups and removal stay local to the row', async t => {
+  const { createBatchSelection } = await import('../src/client/common/batch-selection.js');
+  const original = { document: globalThis.document, Option: globalThis.Option, window: globalThis.window };
+  t.after(() => Object.assign(globalThis, original));
+  const select = new Control();
+  select.setAttribute = () => {};
+  globalThis.document = { createElement: () => ({ querySelector: key => key === 'select' ? select : {} }) };
+  globalThis.Option = class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } };
+  globalThis.window = { location: { host: 'proxy.test' } };
+  const pending = [], changes = [];
+  t.mock.method(globalThis, 'fetch', (url, options) => new Promise(resolve => pending.push({ resolve, options })));
+  const row = createBatchSelection({
+    image: 'nginx', id: 'row', preferred: 'linux/amd64',
+    catalog: { lookupSources: async () => ({ sources: [] }) },
+    locale: () => ({ loadingPlatforms: 'loading', failedPlatforms: 'failed' }),
+    messages: () => ({ architecture: 'Platform' }), changed: state => changes.push(state)
+  });
+  const load = row.load();
+  row.choose('linux/arm64');
+  await new Promise(setImmediate);
+  pending[0].resolve(Response.json({ platforms: ['linux/amd64', 'linux/arm64/v8'] }));
+  await load;
+  assert.equal(changes.at(-1).platform, 'linux/arm64/v8');
+  row.choose('linux/arm/v7');
+  assert.equal(changes.at(-1).unsupported, true);
+  const retry = row.load(true);
+  await new Promise(setImmediate);
+  assert.equal(pending[1].options.cache, 'no-store');
+  pending[1].resolve(Response.json({ error: 'offline' }, { status: 502 }));
+  await retry;
+  assert.equal(changes.at(-1).error, 'offline');
+  const removed = row.load(true);
+  await new Promise(setImmediate);
+  row.dispose();
+  assert.equal(pending[2].options.signal.aborted, true);
+  const count = changes.length;
+  pending[2].resolve(Response.json({ platforms: ['linux/arm/v7'] }));
+  await removed;
+  assert.equal(changes.length, count);
+});
+
+test('batch queries share pending requests, cap concurrency, skip cancelled rows and release completed results', async t => {
+  const store = createSelectionStore();
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise(resolve => calls.push({ url, signal, resolve })));
+  const start = (url, controller) => store.lookupBatchPlatforms(url, { signal: controller?.signal });
+  const first = new AbortController(), skipped = new AbortController();
+  const removed = start('one', first);
+  const kept = start('one');
+  const others = ['two', 'three', 'four', 'five'].map(url => start(url));
+  const cancelled = start('cancelled', skipped);
+  const next = start('six');
+  assert.equal(calls.length, 5);
+  first.abort(); skipped.abort();
+  await Promise.all([assert.rejects(removed, { name: 'AbortError' }), assert.rejects(cancelled, { name: 'AbortError' })]);
+  assert.equal(calls[0].signal.aborted, false);
+  const success = () => Response.json({ platforms: ['linux/amd64'] });
+  calls[0].resolve(success());
+  await kept;
+  assert.equal(calls[5].url, 'six');
+  for (const call of calls.slice(1)) call.resolve(success());
+  await Promise.all([...others, next]);
+  const again = start('one');
+  assert.equal(calls.length, 7);
+  calls[6].resolve(success());
+  await again;
+});
+
+test('qualified names override form preferences and both panels refresh the same resolved target', async t => {
+  const original = { Option: globalThis.Option, window: globalThis.window };
+  t.after(() => Object.assign(globalThis, original));
+  globalThis.Option = class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } };
+  globalThis.window = { location: { host: 'proxy.test' } };
+  const sources = [
+    { id: 'one', label: 'One', host: 'one.example', naming: 'docker-hub' },
+    { id: 'two', label: 'Two', host: 'two.example', naming: 'native' }
+  ];
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === '/api/sources') return Response.json({ sources });
+    const params = new URL(url, 'https://proxy.test').searchParams;
+    calls.push([params.get('image'), params.get('source'), init.cache]);
+    return Response.json({ platforms: [calls.length === 1 ? 'linux/amd64' : 'linux/arm64'] },
+      { headers: { 'x-dockerboost-source': 'two' } });
+  });
+  const store = createSelectionStore();
+  store.update({ image: 'unlisted.example/team/app:1', source: 'one' });
+  const make = () => {
+    const controls = panel();
+    const selection = createImageSelection({ panel: controls, store, locale: () => ({}), messages: () => ({ automatic: 'Auto' }), flash() {} });
+    selection.init(); t.after(() => selection.dispose());
+    return { controls, selection };
+  };
+  const a = make(), b = make();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, [['unlisted.example/team/app:1', 'auto', undefined]]);
+  assert.equal(a.controls.source.disabled, true);
+  assert.match(a.controls.source.options[0].textContent, /two\.example/);
+  assert.equal(a.selection.resolve().accelerated, 'proxy.test/r/two/team/app:1');
+  assert.equal(b.selection.resolve().original, 'unlisted.example/team/app:1');
+  const refreshing = a.selection.recheck();
+  assert.equal(b.selection.resolve(), undefined);
+  await refreshing;
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][2], 'no-store');
+  for (const { selection } of [a, b]) {
+    assert.equal(selection.current().platformUnsupported, true);
+    assert.equal(selection.current().platformIntent, 'linux/amd64');
+    assert.equal(selection.current().platform, '');
+  }
+  store.update({ image: 'two.example/team/app', platformIntent: '' });
+  await a.selection.recheck();
+  assert.equal(calls.at(-1)[1], 'two');
+  assert.equal(a.controls.source.value, 'two');
+  assert.equal(b.controls.source.value, 'two');
 });

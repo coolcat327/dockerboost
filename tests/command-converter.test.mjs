@@ -47,7 +47,9 @@ test('generated shell arguments do not expand literal dollar signs or execute in
   assert.ok(tokens.every(token => typeof token === 'string'));
 });
 test('unsupported run options and orchestration have visible warnings', () => {
-  assert.ok(toCompose('docker run --unknown value nginx').warnings.includes('options'));
+  assert.ok(toCompose('docker run --unknown=value nginx').warnings.includes('options'));
+  assert.throws(() => toCompose('docker run --unknown value nginx'), /option/);
+  assert.throws(() => toCompose('docker run --unknown nginx echo'), /option/);
   const result = toRun('services:\n  web:\n    image: nginx\n    depends_on: [db]\n  db:\n    image: redis\n');
   assert.ok(result.warnings.includes('orchestration'));
 });
@@ -61,7 +63,7 @@ test('core container configuration survives a conversion round-trip', () => {
   assert.deepEqual(service(second.output), service(first.output));
 });
 
-test('literal quotes and spaces in options are not lost by the upstream parser', () => {
+test('option values retain literal quotes and spaces', () => {
   const result = toCompose(`docker run -e "FOO=don't" --mount "type=bind,source=/tmp/my folder,target=/data" nginx`);
   const web = service(result.output);
   assert.deepEqual(web.environment, ["FOO=don't"]);
@@ -82,7 +84,60 @@ test('Compose option values with both kinds of quotes and dollar commands are li
 });
 
 test('multiline ignored values remain comments in the generated YAML', () => {
-  const result = toCompose("docker run --unknown 'first\nservices: injected' nginx");
+  const result = toCompose("docker run --unknown='first\nservices: injected' nginx");
   assert.equal(Object.keys(parse(result.output).services).length, 1);
   assert.equal(service(result.output).image, 'nginx');
+});
+
+test('literal placeholders survive shell concatenation and YAML escape decoding', () => {
+  const result = toCompose("docker run -e 'MESSAGE=DockerBoost''Literal0End DockerBoost''Literal0X0End' nginx");
+  assert.deepEqual(service(result.output).environment, ['MESSAGE=DockerBoostLiteral0End DockerBoostLiteral0X0End']);
+  const converted = toRun(String.raw`services:
+  web:
+    image: nginx
+    environment:
+      MESSAGE: "DockerBoost\u004citeral0End DockerBoost\u004citeral0X0End"
+`);
+  assert.ok(shell.parse(converted.output).includes('MESSAGE=DockerBoostLiteral0End DockerBoostLiteral0X0End'));
+});
+
+test('round-trip preserves empty arguments, equals signs, dollar syntax and read-only mounts', () => {
+  const command = 'docker run -it --platform=linux/arm64 -e EMPTY= -e A=a=b --mount "type=bind,source=/my data,target=/data,readonly" nginx echo "" "${MSG}" --rm';
+  const result = toCompose(command);
+  const web = service(result.output);
+  assert.deepEqual(web.environment, ['EMPTY=', 'A=a=b']);
+  assert.deepEqual(web.command, ['echo', '', '$${MSG}', '--rm']);
+  assert.ok(web.stdin_open && web.tty);
+  assert.equal(web.volumes[0].read_only, true);
+  assert.equal(web.platform, 'linux/arm64');
+  assert.ok(!result.warnings.includes('lifecycle'));
+  const tokens = shell.parse(toRun(result.output).output);
+  assert.ok(tokens.includes('type=bind,source=/my data,target=/data,readonly'));
+  assert.deepEqual(tokens.slice(-4), ['echo', '', '${MSG}', '--rm']);
+});
+
+test('Compose resolves merged services and validates decoded data, ignoring comments', () => {
+  const result = toRun(`# $COMMENT
+x-base: &base
+  image: nginx
+services:
+  web:
+    <<: *base
+    ports: [{host_ip: 127.0.0.1, published: "8080", target: 80, protocol: tcp}]
+    environment: {EMPTY: "", INHERIT: null, ENABLED: false}
+    volumes: [{type: bind, source: /a, target: /b, read_only: true}]
+`);
+  const args = shell.parse(result.output);
+  for (const arg of ['127.0.0.1:8080:80/tcp', 'EMPTY=', 'INHERIT', 'ENABLED=false', 'type=bind,source=/a,target=/b,readonly']) assert.ok(args.includes(arg), arg);
+  assert.throws(() => toRun(String.raw`services: {web: {image: nginx, command: ["\u0024VAR"]}}`), /variables/);
+  assert.throws(() => toRun('services: {web: {image: "--privileged"}}'), /image/);
+  assert.throws(() => toRun('services: {web: {image: nginx, command: &x [*x]}}'));
+  assert.throws(() => toRun('services: {web: {image: nginx, ports: [{published: 80}]}}'));
+});
+
+test('only a single run command is accepted and shell continuations respect quotes', () => {
+  assert.throws(() => toCompose('docker run nginx\necho bad'), /run/);
+  assert.throws(() => toCompose('docker run nginx echo `date`'), /shell/);
+  const result = toCompose("docker run ng\\\ninx echo 'a\\\nb'");
+  assert.deepEqual(service(result.output).command, ['echo', 'a\\\nb']);
 });

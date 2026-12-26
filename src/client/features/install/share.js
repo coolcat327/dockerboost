@@ -1,9 +1,8 @@
-import { copyLink, installSharePrefix } from '../../common/share-link.js';
+import { shareFragment, installSharePrefix, maxFragmentLength } from '../../common/share-link.js';
 import { configuration as dockerConfiguration, defaults as dockerDefaults } from './docker/bundle.js';
-import { validRelease, validHelmRelease } from './k3s/bundle.js';
+import { validDockerVersion, validK3sRelease, validHelmRelease } from '../../../common/install-versions.js';
 import { expandNodes, ipv4, network } from './k3s/nodes.js';
 
-const maxFragmentLength = 64 * 1024;
 const switches = ['traefik', 'servicelb', 'storage', 'metrics', 'snapshots'];
 const fields = {
   docker: ['arch', 'docker', 'compose', ...Object.keys(dockerDefaults)],
@@ -13,13 +12,13 @@ const fields = {
 function validOptions(mode, options) {
   if (mode === 'docker') {
     return ['', 'x86_64', 'aarch64', 'armhf', 'ppc64le', 's390x'].includes(options.arch)
-      && (!options.docker || (options.arch && /^\d+\.\d+\.\d+$/.test(options.docker)))
-      && (!options.compose || (options.arch && /^\d+\.\d+\.\d+$/.test(options.compose)))
+      && (!options.docker || (options.arch && validDockerVersion(options.docker)))
+      && (!options.compose || (options.arch && validDockerVersion(options.compose)))
       && ['true', 'false'].includes(options.live) && !!dockerConfiguration(options).config;
   }
   const pod = network(options.pod), service = network(options.service);
   return ['amd64', 'arm64'].includes(options.arch)
-    && (!options.release || validRelease(options.release))
+    && (!options.release || validK3sRelease(options.release))
     && (options.helm === 'none' || validHelmRelease(options.helm))
     && (!options.endpoint || ipv4(options.endpoint))
     && /^(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/.test(options.dir)
@@ -63,9 +62,7 @@ export async function shareInstallConfig(mode, options, button, messages, flash,
   button.disabled = true;
   try {
     const hash = encodeInstallShare(mode, options);
-    const { origin, pathname = '/', search = '' } = window.location;
-    const copied = await copyLink(origin + pathname + search + hash, messages);
-    flash(copied ? messages().shareCopied : messages().shareGenerated);
+    await shareFragment(hash, messages, flash);
   } catch (error) {
     flash(error.message === 'SHARE_TOO_LARGE' ? messages().shareLarge : error.message === 'SHARE_INVALID' ? messages().shareInvalid : messages().shareFailed);
   } finally {

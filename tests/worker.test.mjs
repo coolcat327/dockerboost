@@ -8,11 +8,10 @@ const { default: worker } = await import(`data:text/javascript;base64,${Buffer.f
 const env = { ASSETS: { fetch: async () => new Response('static page') } };
 const request = (path, options) => worker.fetch(new Request(`https://example.com${path}`, options), env);
 
-test('health, static fallback, method guards and retired archive route', async () => {
+test('health, static fallback, method guards', async () => {
   assert.equal((await (await request('/api/health')).json()).registry, 'mirror.gcr.io');
   assert.equal(await (await request('/')).text(), 'static page');
-  assert.equal((await request('/api/save')).status, 410);
-  for (const path of ['/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-script']) {
+  for (const path of ['/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-plan']) {
     const response = await request(path, { method: 'POST' });
     assert.equal(response.status, 405);
     assert.equal(response.headers.get('allow'), 'GET');
@@ -61,9 +60,6 @@ test('terminal plans retain qualified names and tags while resolving digest repo
   assert.equal(plan.repository, 'owner/image');
   assert.ok(plan.filename.startsWith('ghcr.io_owner_image_stable_sha256_'));
   assert.ok(paths.includes(`/v2/owner/image/manifests/${digest}`));
-  const script = await worker.fetch(new Request(`https://example.com/api/download-script?${query}`), sourceEnv);
-  assert.equal(script.status, 200);
-  assert.match(await script.text(), /ghcr\.io\/owner\/image:stable/);
 });
 
 test('source list has a short cache', async () => {
@@ -165,11 +161,9 @@ test('download endpoints reject an unverified platform when single-manifest conf
   for (mode of ['network', 'malformed', 'http']) {
     const inspect = await request('/api/inspect?image=nginx&source=mirror-gcr&platform=linux%2Farm64');
     assert.equal((await inspect.json()).platform, 'linux/arm64');
-    for (const endpoint of ['/api/download-plan', '/api/download-script']) {
-      const response = await request(`${endpoint}?image=nginx&source=mirror-gcr&platform=linux%2Farm64`);
-      assert.equal(response.status, 502, `${mode} ${endpoint}`);
-      assert.match((await response.json()).error, /无法确认镜像架构/);
-    }
+    const response = await request(`/api/download-plan?image=nginx&source=mirror-gcr&platform=linux%2Farm64`);
+    assert.equal(response.status, 502, mode);
+    assert.match((await response.json()).error, /无法确认镜像架构/);
   }
 });
 
@@ -183,7 +177,7 @@ test('single-manifest metadata propagates cancellation while reading optional co
       notify();
     } }));
   });
-  for (const endpoint of ['/api/inspect', '/api/download-plan', '/api/download-script']) {
+  for (const endpoint of ['/api/inspect', '/api/download-plan']) {
     const started = new Promise(resolve => { notify = resolve; });
     const controller = new AbortController();
     const pending = worker.fetch(new Request(`https://example.com${endpoint}?image=nginx&source=mirror-gcr`, { signal: controller.signal }), env);
@@ -228,7 +222,7 @@ test('blob proxy forwards ranges without buffering the response', async (t) => {
   assert.equal(await response.text(), 'abc');
 });
 
-test('download script resolves platforms without fetching layers', async (t) => {
+test('download plan resolves platforms without fetching layers', async (t) => {
   const config = { digest: `sha256:${'a'.repeat(64)}`, size: 3 };
   const layer = { digest: `sha256:${'b'.repeat(64)}`, size: 3 };
   const paths = [];
@@ -237,22 +231,22 @@ test('download script resolves platforms without fetching layers', async (t) => 
     if (paths.length === 1) return Response.json({ manifests: [{ digest: 'sha256:selected', platform: { os: 'linux', architecture: 'arm64', variant: 'v8' } }] });
     return Response.json({ schemaVersion: 2, config, layers: [layer] });
   });
-  const response = await request('/api/download-script?image=nginx:latest&platform=linux/arm64/v8');
+  const response = await request('/api/download-plan?image=nginx:latest&platform=linux/arm64/v8');
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /nginx_latest_linux_arm64_v8.tar/);
+  assert.equal((await response.json()).filename, 'nginx_latest_linux_arm64_v8.tar');
   assert.equal(paths.length, 2);
   assert.ok(paths.every(path => path.includes('/manifests/')));
 });
 
-test('download script omits Docker Hub library namespace from archive filenames', async (t) => {
+test('download plan omits Docker Hub library namespace from archive filenames', async (t) => {
   const config = { digest: `sha256:${'a'.repeat(64)}`, size: 3 };
   const layer = { digest: `sha256:${'b'.repeat(64)}`, size: 3 };
   t.mock.method(globalThis, 'fetch', async url => String(url).includes('/blobs/')
     ? Response.json({ os: 'linux', architecture: 'arm64', variant: 'v8' })
     : Response.json({ schemaVersion: 2, config, layers: [layer] }));
-  const response = await request('/api/download-script?image=library/postgres:18&platform=linux/arm64/v8');
+  const response = await request('/api/download-plan?image=library/postgres:18&platform=linux/arm64/v8');
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /postgres_18_linux_arm64_v8.tar/);
+  assert.equal((await response.json()).filename, 'postgres_18_linux_arm64_v8.tar');
 });
 
 test('automatic source selection returns the first successful configured source', async (t) => {
@@ -315,7 +309,7 @@ test('reserved source paths select the upstream without stealing ordinary namesp
   assert.equal((await worker.fetch(new Request('https://example.com/v2/r/hub/team/app/manifests/latest?source=other'), sourceEnv)).status, 400);
 });
 
-test('auto source uses the same native repository for platforms, inspection, and script blobs', async (t) => {
+test('auto source uses the same native repository for platforms, inspection, and download plans', async (t) => {
   const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([
     { id: 'mirror-gcr', label: 'Mirror', url: 'https://mirror.example' },
     { id: 'k8s', label: 'K8S', url: 'https://k8s.example' }
@@ -339,9 +333,9 @@ test('auto source uses the same native repository for platforms, inspection, and
   const inspection = await worker.fetch(new Request(`${base}/api/inspect?${query}`), sourceEnv);
   assert.equal(inspection.status, 200);
   assert.equal((await inspection.json()).source, 'k8s');
-  const script = await worker.fetch(new Request(`${base}/api/download-script?${query}`), sourceEnv);
-  assert.equal(script.status, 200);
-  assert.match(await script.text(), /\/v2\/kube-proxy\/blobs\/sha256:/);
+  const plan = await worker.fetch(new Request(`${base}/api/download-plan?${query}`), sourceEnv);
+  assert.equal(plan.status, 200);
+  assert.equal((await plan.json()).repository, 'kube-proxy');
   assert.ok(paths.some((path) => path === 'k8s.example/v2/kube-proxy/manifests/v1'));
   assert.ok(!paths.some((path) => path === 'k8s.example/v2/library/kube-proxy/manifests/v1'));
 });
@@ -359,8 +353,55 @@ test('qualified registry references pin their source and preserve the native rep
   assert.equal(hub.status, 200);
   assert.equal(paths.at(-1), 'https://mirror.gcr.io/v2/library/nginx/manifests/latest');
   assert.equal((await request('/api/platforms?image=ghcr.io%2Fteam%2Fapp%3A1&source=k8s')).status, 400);
-  assert.equal((await request('/api/platforms?image=docker.io%2Fnginx%3Alatest&source=k8s')).status, 400);
-  assert.equal((await request('/api/platforms?image=unknown.example%2Fteam%2Fapp%3A1')).status, 400);
+  assert.equal((await request('/api/platforms?image=docker.io%2Fnginx%3Alatest&source=k8s')).status, 200);
+  assert.equal(paths.at(-1), 'https://registry.k8s.io/v2/nginx/manifests/latest');
+  assert.equal((await request('/api/platforms?image=unknown.example%2Fteam%2Fapp%3A1')).status, 200);
+  assert.equal(paths.at(-1), 'https://mirror.gcr.io/v2/team/app/manifests/1');
+});
+
+test('metadata lookups reuse one source configuration through fallback and config fetch', async t => {
+  let reads = 0;
+  const bindings = { get IMAGE_SOURCES() {
+    reads++;
+    return [
+      { id: 'first', label: 'First', url: 'https://first.example', naming: 'docker-hub' },
+      { id: 'second', label: 'Second', url: 'https://second.example' }
+    ];
+  } };
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(String(url));
+    if (url.hostname === 'first.example') return new Response(null, { status: 404 });
+    return Response.json(url.pathname.includes('/blobs/') ? { os: 'linux', architecture: 'amd64' }
+      : { config: { digest: 'sha256:abc', size: 20 }, layers: [] });
+  });
+  for (const endpoint of ['platforms', 'inspect']) {
+    reads = urls.length = 0;
+    const response = await worker.fetch(new Request(`https://example.com/api/${endpoint}?image=nginx`), bindings);
+    assert.equal(response.status, 200);
+    assert.equal(reads, 1);
+    assert.deepEqual(urls, [
+      'https://first.example/v2/library/nginx/manifests/latest',
+      'https://second.example/v2/nginx/manifests/latest',
+      'https://second.example/v2/nginx/blobs/sha256:abc'
+    ]);
+    await response.json();
+  }
+});
+
+test('discarded upstream manifest errors release their response streams', async t => {
+  let cancelled = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname.endsWith('/manifests/index')) {
+      return Response.json({ manifests: [{ digest: 'sha256:abc', platform: { os: 'linux', architecture: 'amd64' } }] });
+    }
+    return new Response(new ReadableStream({ cancel() { cancelled++; } }), { status: 504 });
+  });
+  for (const query of ['platforms?image=nginx', 'inspect?image=nginx', 'inspect?image=nginx:index']) {
+    const response = await request(`/api/${query}&source=mirror-gcr`);
+    assert.equal(response.status, 504);
+  }
+  assert.equal(cancelled, 3);
 });
 
 test('API errors retain distinct client, missing, and upstream statuses', async (t) => {
@@ -400,7 +441,7 @@ test('digest blobs allow one-day browser caching while errors and upstream restr
 
 test('every GET API preserves explicit 405/Allow including HEAD without contacting upstream', async t => {
   t.mock.method(globalThis, 'fetch', () => { assert.fail('method rejection must happen before upstream work'); });
-  const paths = ['/api/install/k3s/catalog', '/api/install/k3s/asset', '/api/install/k3s/helm/catalog', '/api/install/k3s/helm/asset', '/api/install/catalog', '/api/install/asset', '/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-script', '/api/share'];
+  const paths = ['/api/install/k3s/catalog', '/api/install/k3s/asset', '/api/install/k3s/helm/catalog', '/api/install/k3s/helm/asset', '/api/install/catalog', '/api/install/asset', '/api/health', '/api/sources', '/api/platforms', '/api/inspect', '/api/download-plan'];
   for (const path of paths) for (const method of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
     const response = await request(path, { method });
     assert.equal(response.status, 405, `${method} ${path}`);
@@ -409,7 +450,7 @@ test('every GET API preserves explicit 405/Allow including HEAD without contacti
 });
 
 test('unknown API paths and trailing slashes stay JSON 404 while other paths use assets', async () => {
-  for (const path of ['/api', '/api/unknown', '/api/install/unknown', '/api/install/plan', '/api/install/script', '/api/health/', '/api/install/catalog/']) {
+  for (const path of ['/api', '/api/share', '/api/save', '/api/download-script', '/api/unknown', '/api/install/unknown', '/api/install/plan', '/api/install/script', '/api/health/', '/api/install/catalog/']) {
     for (const method of ['GET', 'POST']) {
       const response = await request(path, { method });
       assert.equal(response.status, 404, `${method} ${path}`);
@@ -417,10 +458,6 @@ test('unknown API paths and trailing slashes stay JSON 404 while other paths use
     }
   }
   for (const path of ['/deep/link', '/api-other', '/v20']) assert.equal(await (await request(path)).text(), 'static page');
-});
-
-test('retired save remains 410 for every method', async () => {
-  for (const method of ['GET', 'HEAD', 'POST', 'DELETE', 'OPTIONS']) assert.equal((await request('/api/save', { method })).status, 410);
 });
 
 test('Registry routing preserves HEAD and streaming upload bodies instead of applying API guards', async t => {
@@ -464,7 +501,14 @@ test('registry defaults come from config.js and JSON arrays or strings fully ove
 });
 
 test('invalid JSON source overrides fail instead of silently using defaults', async () => {
-  for (const value of [[], {}, 'not json', 'null', [null], [{ id: 'bad', label: 'Bad', url: 'http://upstream.example' }], [{ id: 'bad', label: 42, url: 'https://upstream.example' }]]) {
+  const source = { id: 'custom', label: 'Custom', url: 'https://upstream.example' };
+  for (const value of [
+    [], {}, 'not json', 'null', [null], [source, { ...source, url: 'https://other.example' }],
+    ...['auto', '-invalid', 'x'.repeat(65)].map(id => [{ ...source, id }]),
+    ...['http://upstream.example', 'https://upstream.example/path', 'https://user@upstream.example',
+      'https://upstream.example/?x=1'].map(url => [{ ...source, url }]),
+    [{ ...source, label: 42 }], [{ ...source, label: '  ' }]
+  ]) {
     const response = await worker.fetch(new Request('https://example.com/api/sources'), { ...env, IMAGE_SOURCES: value });
     assert.equal(response.status, 500);
     assert.deepEqual(await response.json(), { error: 'IMAGE_SOURCES 配置无效' });
@@ -549,16 +593,21 @@ test('inspection reports unknown size for malformed layer descriptors', async t 
   }
 });
 
-test('terminal downloads reject conflicting OCI blob sizes before producing a plan or script', async t => {
+test('download plans reject invalid blobs and preserve repeated layers in archive order', async t => {
   const config = { digest: `sha256:${'a'.repeat(64)}`, size: 3 };
   const layer = { digest: `sha256:${'b'.repeat(64)}`, size: 4 };
+  let extra = layer;
   t.mock.method(globalThis, 'fetch', async url => String(url).includes('/blobs/')
     ? Response.json({ os: 'linux', architecture: 'amd64' })
-    : Response.json({ schemaVersion: 2, config, layers: [layer, { ...layer, size: 5 }] }));
-  for (const path of ['/api/download-plan', '/api/download-script']) {
-    const response = await request(`${path}?image=nginx&source=mirror-gcr`);
-    assert.equal(response.status, 502);
-    assert.match((await response.json()).error, /大小冲突/);
+    : Response.json({ schemaVersion: 2, config, layers: [layer, extra] }));
+  const plan = () => request('/api/download-plan?image=nginx&source=mirror-gcr');
+  const response = await plan();
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual((await response.json()).layers, [layer, layer]);
+  const digest = `sha256:${'c'.repeat(64)}`;
+  for (extra of [null, { ...layer, size: 5 }, { digest: 'bad', size: 1 }, { digest, size: -1 },
+    { digest, size: 0.1 }, { digest, size: Number.MAX_SAFE_INTEGER }]) {
+    assert.equal((await plan()).status, 502);
   }
 });
 
@@ -777,4 +826,97 @@ test('install asset proxies forward Range headers and keep 206/416 uncached', as
     assert.equal(invalid.status, 416);
     assert.equal(invalid.headers.get('cache-control'), 'no-store');
   }
+});
+
+test('automatic selection releases simultaneous successful losers and keeps the winner cancellable', async t => {
+  const bindings = { ...env, IMAGE_SOURCES: ['miss', 'two', 'three'].map(id => ({
+    id, label: id, url: `https://${id}.example`
+  })) };
+  const signals = new Map(), cancelled = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const host = url.hostname;
+    if (host === 'miss.example') return new Response(null, { status: 404 });
+    signals.set(host, init.signal);
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode(host)); },
+      cancel() { cancelled.push(host); }
+    }));
+  });
+  const controller = new AbortController();
+  const response = await worker.fetch(new Request('https://example.com/v2/library/app/blobs/layer', {
+    signal: controller.signal
+  }), bindings);
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  const winner = new TextDecoder().decode((await reader.read()).value);
+  const loser = winner === 'two.example' ? 'three.example' : 'two.example';
+  assert.equal(signals.size, 2);
+  assert.equal(signals.get(loser).aborted, true);
+  assert.equal(signals.get(winner).aborted, false);
+  assert.deepEqual(cancelled, [loser]);
+  controller.abort();
+  assert.equal(signals.get(winner).aborted, true);
+  await reader.cancel();
+});
+
+test('a malformed authentication response releases the discarded registry challenge', async t => {
+  let cancelled = false;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.hostname === 'auth.example') return new Response('invalid JSON');
+    return new Response(new ReadableStream({ cancel() { cancelled = true; } }), {
+      status: 401, headers: { 'www-authenticate': 'Bearer realm="https://auth.example/token"' }
+    });
+  });
+  const response = await request('/api/platforms?image=nginx&source=mirror-gcr');
+  assert.equal(response.ok, false);
+  assert.equal(cancelled, true);
+});
+
+test('unknown registry prefixes use only configured upstreams, in order, and keep the original tag and digest', async t => {
+  const bindings = { ...env, IMAGE_SOURCES: [
+    { id: 'one', label: 'One', url: 'https://one.example', naming: 'docker-hub' },
+    { id: 'two', label: 'Two', url: 'https://two.example:5443' }
+  ] };
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const config = { digest: 'sha256:' + 'b'.repeat(64), size: 5 };
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const { host, pathname } = new URL(url);
+    calls.push([host, pathname]);
+    if (host === 'one.example') return new Response('', { status: 404 });
+    if (pathname.includes('/blobs/')) return Response.json({ os: 'linux', architecture: 'amd64' });
+    return Response.json({ schemaVersion: 2, config, layers: [] });
+  });
+  const get = path => worker.fetch(new Request('https://example.com/api/' + path), bindings);
+  const image = 'other.example:5000/team/app:stable@' + digest;
+  const response = await get('download-plan?image=' + encodeURIComponent(image));
+  assert.equal(response.status, 200);
+  const plan = await response.json();
+  assert.equal(plan.image, image);
+  assert.equal(plan.repository, 'team/app');
+  assert.equal(plan.source, 'two');
+  const path = '/v2/team/app/manifests/' + digest;
+  assert.deepEqual(calls, [['one.example', path], ['two.example:5443', path], ['two.example:5443', '/v2/team/app/blobs/' + config.digest]]);
+  calls.length = 0;
+  await get('inspect?image=' + encodeURIComponent(image) + '&source=two');
+  assert.deepEqual(calls[0], ['two.example:5443', path]);
+  assert.equal((await (await get('sources')).json()).sources[1].host, 'two.example:5443');
+  calls.length = 0;
+  await get('platforms?image=two.example:5443/team/app:1');
+  assert.deepEqual(calls[0], ['two.example:5443', '/v2/team/app/manifests/1']);
+  calls.length = 0;
+  await get('platforms?image=docker.io/redis:7');
+  assert.deepEqual(calls.slice(0, 2), [['one.example', '/v2/library/redis/manifests/7'], ['two.example:5443', '/v2/redis/manifests/7']]);
+});
+
+test('configured docker.io is authoritative and a missing image never falls through to another source', async t => {
+  const bindings = { ...env, IMAGE_SOURCES: [
+    { id: 'first', label: 'First', url: 'https://one.example' },
+    { id: 'hub', label: 'Hub', url: 'https://docker.io', naming: 'docker-hub' }
+  ] };
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => { calls.push(String(url)); return new Response('', { status: 404 }); });
+  const response = await worker.fetch(new Request('https://proxy.test/api/platforms?image=docker.io/redis:7'), bindings);
+  assert.equal(response.status, 404);
+  assert.deepEqual(calls, ['https://docker.io/v2/library/redis/manifests/7']);
 });

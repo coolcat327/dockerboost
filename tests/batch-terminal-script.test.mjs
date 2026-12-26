@@ -19,7 +19,7 @@ test('terminal archives use a valid tag for tagged digest references', async () 
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
-if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:process.env.IMAGE,repository:'library/nginx',source:'auto',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
+if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:process.env.IMAGE,repository:'library/nginx',source:'auto',platform:'linux/amd64',filename:'nginx_latest_linux_amd64.tar',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else fs.writeFileSync(out, 'abc');
 `, { mode: 0o755 });
     for (const [image, expected] of [[`nginx:stable@${digest}`, ['nginx:stable']], [`nginx@${digest}`, []]]) {
@@ -34,7 +34,7 @@ else fs.writeFileSync(out, 'abc');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('an older download plan with conflicting blob sizes fails before downloading blobs', async () => {
+test('a download plan with conflicting blob sizes fails before downloading blobs', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dockerboost-invalid-plan-'));
   try {
     await mkdir(join(dir, 'bin'));
@@ -45,7 +45,7 @@ const fs = require('node:fs');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
 if (!url.endsWith('/api/download-plan')) { fs.writeFileSync(process.env.BLOB_REQUEST, 'unexpected'); process.exit(1); }
 const blob = {digest:'sha256:'+'a'.repeat(64),size:3};
-fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:blob,layers:[{...blob,size:4}]}));
+fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/amd64',filename:'nginx_latest_linux_amd64.tar',config:blob,layers:[{...blob,size:4}]}));
 `, { mode: 0o755 });
     const blobRequest = join(dir, 'blob-request');
     const result = spawnSync('sh', [helper, 'https://example.com', 'nginx:latest', 'linux/amd64', 'auto'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, BLOB_REQUEST: blobRequest } });
@@ -56,7 +56,7 @@ fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/n
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('long image names save with the plan filename and with an older plan fallback', async () => {
+test('long image names use the plan filename and unsafe or missing filenames are rejected', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dockerboost-long-name-'));
   try {
     await mkdir(join(dir, 'bin'));
@@ -68,15 +68,20 @@ const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
 if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:process.env.IMAGE,repository:'library/nginx',source:'auto',platform:'linux/amd64',...(process.env.FILENAME ? {filename:process.env.FILENAME} : {}),config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else fs.writeFileSync(out, 'abc');
 `, { mode: 0o755 });
-    for (const name of [filename, '']) {
+    for (const name of [filename, '', '../outside.tar', 'bad\n.tar']) {
       const helper = join(dir, 'download.sh');
       await writeFile(helper, await readFile(resolve('public/download-images.sh')));
       const result = spawnSync('sh', [helper, 'https://example.com', image, 'linux/amd64', 'auto'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, IMAGE: image, FILENAME: name } });
+      if (name !== filename) {
+        assert.notEqual(result.status, 0);
+        assert.match(result.stdout + result.stderr, /Invalid image metadata/);
+        continue;
+      }
       assert.equal(result.status, 0, result.stderr);
       const archives = (await readdir(dir)).filter(file => file.endsWith('.tar'));
       assert.equal(archives.length, 1);
       assert.ok(Buffer.byteLength(archives[0]) <= 240);
-      if (name) assert.equal(archives[0], filename);
+      assert.equal(archives[0], filename);
       assert.equal(spawnSync('tar', ['-tf', join(dir, archives[0])]).status, 0);
       await rm(join(dir, archives[0]));
     }
@@ -92,7 +97,7 @@ const fs = require('node:fs');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
 fs.appendFileSync(process.env.LOG, JSON.stringify(a) + '\\n');
 if (url.endsWith('/download-images.sh')) fs.copyFileSync(process.env.HELPER, out);
-else if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
+else if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',filename:'nginx_latest_linux_arm64_v8.tar',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else fs.writeFileSync(out, 'abc');
 `, { mode: 0o755 });
     const result = spawnSync('sh', ['-c', batchCommands([{ image: 'nginx:latest', platform: 'linux/arm64', source: 'auto' }], 'https://example.com')], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, LOG: join(dir, 'log'), HELPER: resolve('public/download-images.sh') } });
@@ -121,7 +126,7 @@ const crypto = require('node:crypto');
 const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1], url = a.at(-1);
 const items = Array.from({length: 12}, (_, i) => { const data = 'blob-' + String(i).padStart(2, '0'); return { digest: 'sha256:' + crypto.createHash('sha256').update(data).digest('hex'), size: data.length, data }; }).sort((x, y) => x.digest.localeCompare(y.digest));
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:items[0].digest,size:items[0].size},layers:items.slice(1).map(({digest,size})=>({digest,size}))}));
+  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/amd64',filename:'nginx_latest_linux_amd64.tar',config:{digest:items[0].digest,size:items[0].size},layers:items.slice(1).map(({digest,size})=>({digest,size}))}));
 } else {
   fs.appendFileSync(process.env.LOG, 'start ' + Date.now() + '\\n');
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
@@ -165,7 +170,7 @@ const items = Array.from({length: 5}, (_, i) => { const data = 'w-' + i; return 
 if (url.endsWith('/api/download-plan')) {
   const image = a.find(x => x.startsWith('image=')).slice(6);
   fs.appendFileSync(process.env.LOG, 'plan ' + image + ' ' + Date.now() + '\\n');
-  fs.writeFileSync(out, JSON.stringify({image,repository:image.split(':')[0],source:'auto',config:{digest:items[0].digest,size:items[0].size},layers:items.slice(1).map(({digest,size})=>({digest,size}))}));
+  fs.writeFileSync(out, JSON.stringify({image,repository:image.split(':')[0],source:'auto',platform:'linux/amd64',filename:image.replace(':','_')+'_linux_amd64.tar',config:{digest:items[0].digest,size:items[0].size},layers:items.slice(1).map(({digest,size})=>({digest,size}))}));
 } else {
   const image = url.match(/v2\\/([^/]+)\\/blobs/)[1];
   fs.appendFileSync(process.env.LOG, 'start ' + image + ' ' + Date.now() + '\\n');
@@ -219,7 +224,7 @@ for (const exhausted of [false, true]) {
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/amd64',filename:'nginx_latest_linux_amd64.tar',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 } else {
   if (args.includes('--retry')) process.exit(90);
   const count = fs.existsSync(process.env.COUNTER) ? Number(fs.readFileSync(process.env.COUNTER)) + 1 : 1;
@@ -252,7 +257,7 @@ for (const mode of ['metadata', 'exists']) {
       await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs'); const a = process.argv.slice(2), out = a[a.indexOf('-o') + 1];
 if (process.env.MODE === 'metadata') { process.stderr.write('HTTP 404\\n'); process.exit(22); }
-fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',config:{digest:'sha256:'+'a'.repeat(64),size:3},layers:[]}));
+fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/amd64',filename:'nginx_latest_linux_amd64.tar',config:{digest:'sha256:'+'a'.repeat(64),size:3},layers:[]}));
 `, {mode:0o755});
       const result = spawnSync('sh', [helper, 'https://example.com', image, 'linux/amd64', 'auto'], {cwd:dir, encoding:'utf8', env:{...process.env, PATH:`${join(dir,'bin')}:${process.env.PATH}`, MODE:mode}});
       assert.equal(result.status, 1);
@@ -281,7 +286,7 @@ test('concurrent requests resolving to one platform never overwrite the archive'
     await writeFile(join(dir, 'bin/curl'), `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
-if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
+if (url.endsWith('/api/download-plan')) fs.writeFileSync(out, JSON.stringify({image:'nginx:latest',repository:'library/nginx',source:'auto',platform:'linux/arm64/v8',filename:'nginx_latest_linux_arm64_v8.tar',config:{digest:'${ABC_DIGEST}',size:3},layers:[]}));
 else { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); fs.writeFileSync(out, 'abc'); }
 `, { mode: 0o755 });
     const result = spawnSync('sh', [helper, 'https://example.com', 'nginx:latest', 'linux/arm64', 'auto', 'nginx:latest', 'linux/arm64/v8', 'auto'], {
@@ -311,7 +316,7 @@ test('download-images.sh resumes truncated blobs with curl -C -, falls back on e
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'app:resume',repository:'library/app',source:'mirror-gcr',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'app:resume',repository:'library/app',source:'mirror-gcr',platform:'linux/amd64',filename:'app_resume_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
   process.exit(0);
 }
 fs.appendFileSync(process.env.LOG, JSON.stringify({ resume: args.includes('-C'), source: args.find(x => x.startsWith('source=')) }) + '\\n');
@@ -340,7 +345,7 @@ fs.appendFileSync(out, '${fullPayload.slice(7)}');
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'app:fallback',repository:'library/app',source:'mirror-gcr',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'app:fallback',repository:'library/app',source:'mirror-gcr',platform:'linux/amd64',filename:'app_fallback_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
   process.exit(0);
 }
 fs.appendFileSync(process.env.LOG, JSON.stringify({ resume: args.includes('-C'), source: args.find(x => x.startsWith('source=')) }) + '\\n');
@@ -375,7 +380,7 @@ test('download-images.sh completes large blobs across more than 5 forward-progre
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'vllm:large',repository:'vllm/vllm-openai',source:'mirror-gcr',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'vllm:large',repository:'vllm/vllm-openai',source:'mirror-gcr',platform:'linux/amd64',filename:'vllm_large_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
   process.exit(0);
 }
 const chunks = ${JSON.stringify(chunks)};

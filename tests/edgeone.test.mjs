@@ -81,7 +81,6 @@ test('JSON APIs, errors and installation catalog work without static Response.js
   assert.equal(catalog.headers.get('cache-control'), 'public, max-age=300');
   const catalogData = await catalog.json();
   assert.deepEqual(catalogData.docker, ['28.0.1']);
-  assert.equal(catalogData.compose, '5.9.0');
   assert.equal(catalogData.composeVersions[0], '5.9.0');
   assert.ok(catalogData.composeVersions.length > 1);
   for (const path of ['/api/health', '/api/sources']) {
@@ -93,7 +92,7 @@ test('JSON APIs, errors and installation catalog work without static Response.js
   assert.equal(invalid.status, 400);
   assert.deepEqual(await invalid.json(), { error: '架构无效' });
   assert.equal((await request('/api/missing')).status, 404);
-  assert.equal((await request('/api/save')).status, 410);
+  assert.equal((await request('/api/save')).status, 404);
   const broken = await onRequest({ request: new Request('https://edge.example/api/health'), env: { IMAGE_SOURCES: 'invalid' } });
   assert.equal(broken.status, 500);
   assert.ok((await broken.json()).error);
