@@ -65,13 +65,13 @@
     </div>
   </div>
 </div></section>
-<section class="tool-panel" data-panel="setup" id="panel-setup" aria-labelledby="tab-setup" role="tabpanel" hidden><div class="panel-copy"><span class="panel-kicker">DAEMON CONFIGURATION</span><h2>配置镜像加速</h2><p>在 Linux 上以 root 运行，需 jq、systemd 和已有的 /etc/docker/daemon.json。已配置时跳过写入，重启失败时尝试回滚。</p></div>
+<section class="tool-panel" data-panel="setup" id="panel-setup" aria-labelledby="tab-setup" role="tabpanel" hidden><div class="panel-copy"><span class="panel-kicker">DAEMON CONFIGURATION</span><h2>配置镜像加速</h2><p>将镜像加速配置合并到现有的 /etc/docker/daemon.json。写入前会自动备份，如需撤销可使用恢复命令。</p></div>
   <div class="setup-grid">
     <div class="command-block"><div class="command-meta"><span data-setup="apply" id="command-label-3">备份并写入配置</span><button type="button" class="copy-all" id="copy-button-3" aria-labelledby="copy-button-3 command-label-3" data-copy="setup-command">复制全部</button></div><code id="setup-command" tabindex="0" role="region" aria-labelledby="command-label-3"></code></div>
     <div class="command-block"><div class="command-meta"><span data-setup="restore" id="command-label-4">恢复备份</span><button type="button" class="copy-all" id="copy-button-4" aria-labelledby="copy-button-4 command-label-4" data-copy="restore-command">复制全部</button></div><code id="restore-command" tabindex="0" role="region" aria-labelledby="command-label-4"></code></div>
   </div>
   <div class="manual-fallback">
-    <p id="mirror-label" data-setup="manual">手动配置时，将下方的 registry-mirrors 合并到 daemon.json，保留其他配置并重启 Docker。Docker Desktop 用户可在 Docker Engine 设置中修改。</p>
+    <p id="mirror-label" data-setup="manual">若默认配置文件不存在或格式有误，请在 Docker 实际使用的配置文件中手动合并下方的 registry-mirrors，保留其他设置并重启 Docker。Docker Desktop 用户可在 Docker Engine 设置中修改。</p>
     <button type="button" class="copy-all" id="copy-mirror" aria-labelledby="copy-mirror mirror-label" data-copy="manual-mirror">复制全部</button>
     <code id="manual-mirror"></code>
   </div>

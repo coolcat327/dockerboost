@@ -1,59 +1,144 @@
-<svg viewBox="0 0 560 340" role="img" aria-labelledby="boost-title boost-desc" xmlns="http://www.w3.org/2000/svg">
-  <title id="boost-title">DockerBoost racing across ocean waves</title>
-  <desc id="boost-desc">The Docker whale surfs a flowing ocean wave, with DockerBoost centered below.</desc>
+<svg viewBox="0 0 560 340" role="img" aria-labelledby="concept-title concept-desc" xmlns="http://www.w3.org/2000/svg">
+  <title id="concept-title">DockerBoost ship racing across luminous waves</title>
+  <desc id="concept-desc">A stylized Docker whale vessel glides across luminous layered ribbon waves with curling bow spray and high-speed wind streams flowing front to back, above the DockerBoost wordmark.</desc>
   <style>
-    .wave-static { display: none; }
-    .ocean-glow { animation: ocean-breathe 3.3s ease-in-out infinite; }
-    .foam-swell { animation: foam-shimmer 2.2s ease-in-out infinite; }
-    .surfer-motion { transform-box: view-box; transform-origin: 265px 203px; filter: drop-shadow(0 7px 8px #022e4880); animation: surf-ride 2.2s ease-in-out infinite; }
-    .wake path { animation: wake-flow 1.35s ease-out infinite; }
-    .wake path:nth-child(2) { animation-delay: .18s; }
-    .wake path:nth-child(3) { animation-delay: .36s; }
-    .sea-spray circle { animation: spray 1.8s ease-out infinite; }
-    .sea-spray circle:nth-child(2n) { animation-delay: .55s; }
-    .sea-spray circle:nth-child(3n) { animation-delay: 1s; }
-    .boost-wordmark { filter: drop-shadow(0 2px 8px #012b4299); }
-    @keyframes ocean-breathe { 0%,100% { opacity: .55; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.03); } }
-    @keyframes foam-shimmer { 0%,100% { opacity: .45; } 50% { opacity: .85; } }
-    @keyframes surf-ride { 0%,100% { transform: translate(-3px,2px) rotate(-1.8deg); } 50% { transform: translate(5px,-7px) rotate(1.8deg); } }
-    @keyframes wake-flow { 0% { opacity: 0; transform: translateX(-34px); } 30% { opacity: .8; } 100% { opacity: 0; transform: translateX(37px); } }
-    @keyframes spray { 0% { opacity: 0; transform: translate(-16px,4px); } 35% { opacity: .8; } 100% { opacity: 0; transform: translate(21px,-14px); } }
+    .vessel-group { transform-box: view-box; transform-origin: 280px 168px; animation: vr 2.8s ease-in-out infinite; }
+    .wave-shimmer { animation: ws 3.2s ease-in-out infinite; }
+    .air-in path { animation: ai 1.8s ease-out infinite; }
+    .air-in path:nth-child(2) { animation-delay: .6s; }
+    .air-in path:nth-child(3) { animation-delay: 1.2s; }
+    .air-out path { animation: ao 1.4s ease-out infinite; }
+    .air-out path:nth-child(2) { animation-delay: .28s; }
+    .air-out path:nth-child(3) { animation-delay: .56s; }
+    .air-out path:nth-child(4) { animation-delay: .84s; }
+    .air-out path:nth-child(5) { animation-delay: 1.12s; }
+    .sparks > * { animation: spk 1.9s ease-out infinite; }
+    .sparks > :nth-child(2n) { animation-delay: .48s; }
+    .sparks > :nth-child(3n) { animation-delay: .96s; }
+
+    @keyframes vr { 0%,100% { transform: translateY(1.5px) rotate(-.5deg); } 50% { transform: translateY(-3.5px) rotate(.6deg); } }
+    @keyframes ws { 0%,100% { opacity: .68; } 50% { opacity: 1; } }
+    @keyframes ai { 0% { opacity: 0; transform: translateX(-18px); } 30% { opacity: .4; } 100% { opacity: 0; transform: translateX(34px); } }
+    @keyframes ao { 0% { opacity: 0; transform: translateX(-24px); } 26% { opacity: .92; } 100% { opacity: 0; transform: translateX(54px); } }
+    @keyframes spk { 0% { opacity: 0; transform: translate(-6px,4px); } 30% { opacity: .92; } 100% { opacity: 0; transform: translate(28px,-12px); } }
     @media (prefers-reduced-motion: reduce) {
-      .wave-animated { display: none; }
-      .wave-static { display: inline; }
-      .ocean-glow,.foam-swell,.surfer-motion,.wake path,.sea-spray circle { animation: none; }
+      .vessel-group,.wave-shimmer,.air-in path,.air-out path,.sparks > * { animation: none; }
     }
   </style>
+
   <defs>
-    <linearGradient id="ocean-blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0b8cb6"/><stop offset=".5" stop-color="#0a648b"/><stop offset="1" stop-color="#06314e"/></linearGradient>
-    <linearGradient id="wave-foam" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#4bbcd8" stop-opacity=".1"/><stop offset=".45" stop-color="#c5f8ff"/><stop offset="1" stop-color="#7ddbe9" stop-opacity=".62"/></linearGradient>
-    <linearGradient id="surfboard-color" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f2fdff"/><stop offset=".6" stop-color="#a9eaf8"/><stop offset="1" stop-color="#52bcd9"/></linearGradient>
-    <linearGradient id="whale-blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#8de9ff"/><stop offset=".48" stop-color="#3ecbfa"/><stop offset="1" stop-color="#0796df"/></linearGradient>
-    <radialGradient id="ocean-glow"><stop stop-color="#1cc3eb" stop-opacity=".25"/><stop offset="1" stop-color="#1cc3eb" stop-opacity="0"/></radialGradient>
+    <!-- 中心静态柔和极光晕 -->
+    <radialGradient id="c-halo"><stop stop-color="#35c4ff" stop-opacity=".28"/><stop offset=".45" stop-color="#167bdc" stop-opacity=".11"/><stop offset="1" stop-color="#090a0c" stop-opacity="0"/></radialGradient>
+
+    <!-- 丝带海浪渐变 -->
+    <linearGradient id="c-rib1" gradientUnits="userSpaceOnUse" x1="36" y1="205" x2="528" y2="205"><stop stop-color="#167bdc" stop-opacity="0"/><stop offset=".22" stop-color="#1688e0" stop-opacity=".65"/><stop offset=".5" stop-color="#35c4ff" stop-opacity=".95"/><stop offset=".78" stop-color="#167bdc" stop-opacity=".5"/><stop offset="1" stop-color="#0a345c" stop-opacity="0"/></linearGradient>
+    <linearGradient id="c-rib2" gradientUnits="userSpaceOnUse" x1="56" y1="224" x2="514" y2="224"><stop stop-color="#0a3a66" stop-opacity="0"/><stop offset=".26" stop-color="#0f6ba8" stop-opacity=".72"/><stop offset=".54" stop-color="#29b6f6" stop-opacity=".78"/><stop offset=".84" stop-color="#0c487d" stop-opacity=".35"/><stop offset="1" stop-color="#061e34" stop-opacity="0"/></linearGradient>
+    <linearGradient id="c-rib3" gradientUnits="userSpaceOnUse" x1="88" y1="240" x2="490" y2="240"><stop stop-color="#072745" stop-opacity="0"/><stop offset=".35" stop-color="#0c4d82" stop-opacity=".55"/><stop offset=".7" stop-color="#1473b8" stop-opacity=".35"/><stop offset="1" stop-color="#061c33" stop-opacity="0"/></linearGradient>
+    <linearGradient id="c-edge" gradientUnits="userSpaceOnUse" x1="60" y1="202" x2="516" y2="202"><stop stop-color="#35c4ff" stop-opacity="0"/><stop offset=".28" stop-color="#9cf0ff" stop-opacity=".7"/><stop offset=".46" stop-color="#fff" stop-opacity="1"/><stop offset=".74" stop-color="#48ceff" stop-opacity=".65"/><stop offset="1" stop-color="#167bdc" stop-opacity="0"/></linearGradient>
+
+    <!-- 风格化浪花卷渐变 -->
+    <linearGradient id="c-curl" gradientUnits="userSpaceOnUse" x1="154" y1="166" x2="316" y2="206"><stop stop-color="#e8fdff" stop-opacity=".95"/><stop offset=".35" stop-color="#8cebff" stop-opacity=".86"/><stop offset=".75" stop-color="#29b6f6" stop-opacity=".42"/><stop offset="1" stop-color="#167bdc" stop-opacity="0"/></linearGradient>
+    <linearGradient id="c-foam" gradientUnits="userSpaceOnUse" x1="168" y1="176" x2="346" y2="202"><stop stop-color="#fff" stop-opacity=".98"/><stop offset=".45" stop-color="#ccf9ff" stop-opacity=".88"/><stop offset=".85" stop-color="#48ceff" stop-opacity=".3"/><stop offset="1" stop-color="#167bdc" stop-opacity="0"/></linearGradient>
+
+    <!-- 前后风流渐变 -->
+    <linearGradient id="c-ain" gradientUnits="userSpaceOnUse" x1="36" y1="130" x2="246" y2="115"><stop stop-color="#35c4ff" stop-opacity="0"/><stop offset=".5" stop-color="#9eeeff" stop-opacity=".38"/><stop offset="1" stop-color="#35c4ff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="c-aout" gradientUnits="userSpaceOnUse" x1="316" y1="125" x2="534" y2="125"><stop stop-color="#7ce8ff" stop-opacity="0"/><stop offset=".18" stop-color="#eefdff" stop-opacity=".95"/><stop offset=".6" stop-color="#38c6ff" stop-opacity=".55"/><stop offset="1" stop-color="#167bdc" stop-opacity="0"/></linearGradient>
+
+    <!-- 船体与光泽切面渐变 -->
+    <linearGradient id="c-hull" x1=".05" y1="0" x2=".95" y2="1"><stop stop-color="#a8f4ff"/><stop offset=".35" stop-color="#35c4ff"/><stop offset=".75" stop-color="#1680df"/><stop offset="1" stop-color="#0b4b91"/></linearGradient>
+    <linearGradient id="c-sheen" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#fff" stop-opacity=".36"/><stop offset=".6" stop-color="#9cf0ff" stop-opacity=".08"/><stop offset="1" stop-color="#35c4ff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="c-k1" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#dcffff"/><stop offset="1" stop-color="#52d3ff"/></linearGradient>
+    <linearGradient id="c-k2" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#84e9ff"/><stop offset="1" stop-color="#20a4ee"/></linearGradient>
+    <linearGradient id="c-k3" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#48c8ff"/><stop offset="1" stop-color="#167bdc"/></linearGradient>
+
+    <!-- 底部字标渐变 -->
+    <linearGradient id="c-td" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#cdd8e3"/></linearGradient>
+    <linearGradient id="c-tb" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a6f4ff"/><stop offset=".48" stop-color="#35c4ff"/><stop offset="1" stop-color="#1c86e8"/></linearGradient>
+    <linearGradient id="c-ul" gradientUnits="userSpaceOnUse" x1="184" y1="319" x2="376" y2="319"><stop stop-color="#35c4ff" stop-opacity="0"/><stop offset=".28" stop-color="#35c4ff" stop-opacity=".42"/><stop offset=".5" stop-color="#a8f3ff" stop-opacity=".9"/><stop offset=".72" stop-color="#35c4ff" stop-opacity=".42"/><stop offset="1" stop-color="#35c4ff" stop-opacity="0"/></linearGradient>
   </defs>
-  <ellipse class="ocean-glow" cx="280" cy="249" rx="220" ry="67" fill="url(#ocean-glow)"/>
-  <g class="sea-scene">
-    <path class="sea-body wave-animated" d="M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184C513 211 478 238 427 250C364 268 315 253 255 261C167 277 86 273 22 248Z" fill="url(#ocean-blue)"><animate attributeName="d" values="M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184C513 211 478 238 427 250C364 268 315 253 255 261C167 277 86 273 22 248Z;M22 251C82 239 132 238 172 213C209 187 226 174 264 171C301 169 321 190 354 197C410 208 464 185 538 178C510 211 480 231 427 249C366 267 313 258 253 265C164 276 86 277 22 251Z;M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184C513 211 478 238 427 250C364 268 315 253 255 261C167 277 86 273 22 248Z" dur="5.2s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></path>
-    <path class="sea-body wave-static" d="M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184C513 211 478 238 427 250C364 268 315 253 255 261C167 277 86 273 22 248Z" fill="url(#ocean-blue)"/>
-    <path class="sea-depth" d="M22 248C86 254 139 249 190 237C239 226 268 244 321 238C382 231 442 205 511 202C478 237 439 254 386 267C270 287 127 280 22 248Z" fill="#052b46" opacity=".62"/>
-    <path class="foam-crest wave-animated" d="M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184" fill="none" stroke="url(#wave-foam)" stroke-width="3.5" stroke-linecap="round"><animate attributeName="d" values="M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184;M22 251C82 239 132 238 172 213C209 187 226 174 264 171C301 169 321 190 354 197C410 208 464 185 538 178;M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184" dur="5.2s" repeatCount="indefinite" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1"/></path>
-    <path class="foam-crest wave-static" d="M22 248C84 244 130 232 166 211C206 187 214 166 257 166C298 165 317 192 350 201C407 217 470 177 538 184" fill="none" stroke="url(#wave-foam)" stroke-width="3.5" stroke-linecap="round"/>
-    <path class="foam-curl" d="M111 232C159 214 195 186 220 175C242 163 262 162 286 173" fill="none" stroke="#dcfbff" stroke-opacity=".62" stroke-width="2" stroke-linecap="round"/>
-    <path class="foam-swell" d="M46 254C112 257 150 247 205 232C264 217 304 235 357 224C408 213 454 191 518 190" fill="none" stroke="#80dbe9" stroke-opacity=".28" stroke-width="7" stroke-linecap="round"/>
+
+  <!-- 中心静态柔和极光晕（无缩放重绘） -->
+  <ellipse cx="280" cy="182" rx="224" ry="86" fill="url(#c-halo)"/>
+
+  <!-- 极简科技背景光环虚线弧 -->
+  <path d="M126 168A164 78 0 0 1 434 162" fill="none" stroke="#35c4ff" stroke-opacity=".09" stroke-width="1.2" stroke-dasharray="6 8"/>
+
+  <!-- 前方迎面轻风 -->
+  <g class="air-in" fill="none" stroke="url(#c-ain)" stroke-linecap="round">
+    <path d="M56 106C112 90 172 78 246 74" stroke-width="1.5"/>
+    <path d="M38 134C90 124 140 116 196 112" stroke-width="1.3"/>
+    <path d="M62 158C100 152 134 148 164 146" stroke-width="1.3"/>
   </g>
-  <g class="wake" fill="none" stroke="#b1eff7" stroke-linecap="round">
-    <path d="M92 192C128 189 154 193 179 188" stroke-width="2.5" opacity=".65"/>
-    <path d="M79 208C117 205 147 208 171 202" stroke-width="1.7" opacity=".42"/>
-    <path d="M56 222C97 219 136 216 164 210" stroke-width="1.2" opacity=".35"/>
+
+  <!-- 后方极速数据风流 -->
+  <g class="air-out" fill="none" stroke="url(#c-aout)" stroke-linecap="round">
+    <path d="M306 86C370 84 432 90 508 78" stroke-width="1.6" opacity=".76"/>
+    <path d="M342 112C402 108 456 114 526 102" stroke-width="2.2" opacity=".9"/>
+    <path d="M362 134C418 132 468 138 532 126" stroke-width="2.8" opacity=".95"/>
+    <path d="M354 156C408 154 456 158 514 148" stroke-width="1.7" opacity=".72"/>
+    <path d="M336 176C390 174 440 178 494 168" stroke-width="1.2" opacity=".5"/>
   </g>
-  <g class="surfer"><g class="surfer-motion">
-    <path class="surfboard" d="M175 202C225 205 301 200 356 188C341 216 240 224 175 202Z" fill="url(#surfboard-color)" stroke="#e5fbff" stroke-width="1.4"/>
-    <path d="M188 202C246 207 312 199 347 191" fill="none" stroke="#fff" stroke-opacity=".72" stroke-width="1.3"/>
-    <g class="docker-logo" fill="url(#whale-blue)"><g transform="translate(185 69) scale(6.4)"><path d="M13.98 11.08h2.12a.19.19 0 0 0 .19-.19V9.01a.19.19 0 0 0-.19-.19h-2.12a.18.18 0 0 0-.18.18v1.9c0 .1.08.18.18.18m-2.95-5.43h2.12a.19.19 0 0 0 .18-.19V3.57a.19.19 0 0 0-.18-.18h-2.12a.18.18 0 0 0-.19.18v1.9c0 .1.09.18.19.18m0 2.71h2.12a.19.19 0 0 0 .18-.18V6.29a.19.19 0 0 0-.18-.18h-2.12a.18.18 0 0 0-.19.18v1.89c0 .1.09.18.19.18m-2.93 0h2.12a.19.19 0 0 0 .18-.18V6.29a.18.18 0 0 0-.18-.18H8.1a.18.18 0 0 0-.18.18v1.89c0 .1.08.18.18.18m-2.96 0h2.11a.19.19 0 0 0 .19-.18V6.29a.19.19 0 0 0-.19-.18H5.14a.19.19 0 0 0-.19.18v1.89c0 .1.08.18.19.18m5.89 2.72h2.12a.19.19 0 0 0 .18-.19V9.01a.19.19 0 0 0-.18-.19h-2.12a.18.18 0 0 0-.19.18v1.9c0 .1.09.18.19.18m-2.93 0h2.12a.18.18 0 0 0 .18-.19V9.01a.18.18 0 0 0-.18-.19H8.1a.18.18 0 0 0-.18.18v1.9c0 .1.08.19.18.19m-2.96 0h2.11a.18.18 0 0 0 .19-.19V9.01a.18.18 0 0 0-.18-.19H5.14a.19.19 0 0 0-.19.19v1.88c0 .1.08.19.19.18m-2.92 0h2.12a.18.18 0 0 0 .18-.19V9.01a.18.18 0 0 0-.18-.19H2.22a.18.18 0 0 0-.19.18v1.9c0 .1.08.18.19.18m21.54-1.19c-.06-.05-.67-.51-1.95-.51-.34 0-.68.03-1.01.09a3.77 3.77 0 0 0-1.72-2.57l-.34-.2-.23.33a4.6 4.6 0 0 0-.6 1.43c-.24.97-.1 1.88.4 2.66a4.7 4.7 0 0 1-1.75.42H.76a.75.75 0 0 0-.76.75 11.38 11.38 0 0 0 .7 4.06 6.03 6.03 0 0 0 2.4 3.12c1.18.73 3.1 1.14 5.28 1.14.98 0 1.96-.08 2.93-.26a12.25 12.25 0 0 0 3.82-1.4 10.5 10.5 0 0 0 2.61-2.13c1.25-1.42 2-3 2.55-4.4h.23c1.37 0 2.21-.55 2.68-1 .3-.3.55-.66.7-1.06l.1-.28Z"/></g></g>
-  </g></g>
-  <g class="sea-spray" fill="#d6f9ff">
-    <circle cx="174" cy="184" r="2"/><circle cx="163" cy="177" r="1.3"/><circle cx="153" cy="189" r="1"/>
-    <circle cx="346" cy="181" r="1.5"/><circle cx="356" cy="172" r="1"/>
+
+  <!-- 后景与中景静态流体丝带浪（避免大面积渐变每帧重绘） -->
+  <path d="M84 238C156 220 220 202 292 214C364 226 426 206 492 212C448 242 368 256 278 256C194 256 126 250 84 238Z" fill="url(#c-rib3)"/>
+  <path d="M52 222C122 206 184 188 256 202C328 216 396 196 468 198C492 199 508 202 520 206C468 232 396 244 316 240C224 236 144 242 52 222Z" fill="url(#c-rib2)"/>
+
+  <!-- 船体与船首破浪浪花合并为单一合成运动组（无滤镜，同步轻缓浮动） -->
+  <g class="vessel-group">
+    <!-- 轻量矢量接触投影，替代高开销 drop-shadow 滤镜 -->
+    <ellipse cx="272" cy="203" rx="64" ry="8" fill="#021426" opacity=".5"/>
+
+    <g transform="translate(204 66) rotate(1.5 76 80) scale(6.4)">
+      <path d="M23.76 9.89c-.06-.05-.67-.51-1.95-.51-.34 0-.68.03-1.01.09a3.77 3.77 0 0 0-1.72-2.57l-.34-.2-.23.33a4.6 4.6 0 0 0-.6 1.43c-.24.97-.1 1.88.4 2.66a4.7 4.7 0 0 1-1.75.42H.76a.75.75 0 0 0-.76.75 11.38 11.38 0 0 0 .7 4.06 6.03 6.03 0 0 0 2.4 3.12c1.18.73 3.1 1.14 5.28 1.14.98 0 1.96-.08 2.93-.26a12.25 12.25 0 0 0 3.82-1.4 10.5 10.5 0 0 0 2.61-2.13c1.25-1.42 2-3 2.55-4.4h.23c1.37 0 2.21-.55 2.68-1 .3-.3.55-.66.7-1.06l.1-.28Z" fill="url(#c-hull)"/>
+      <path d="M1.1 12.1h14.4c-1.8 3.2-5.4 5.6-10.4 6.2-2.2-.8-3.6-2.8-4-6.2Z" fill="url(#c-sheen)"/>
+      <rect x="10.84" y="3.39" width="2.49" height="2.26" rx=".24" fill="url(#c-k1)"/>
+      <rect x="4.95" y="6.11" width="2.49" height="2.25" rx=".24" fill="url(#c-k2)"/>
+      <rect x="7.92" y="6.11" width="2.48" height="2.25" rx=".24" fill="url(#c-k1)"/>
+      <rect x="10.84" y="6.11" width="2.49" height="2.25" rx=".24" fill="url(#c-k2)"/>
+      <rect x="2.03" y="8.82" width="2.49" height="2.26" rx=".24" fill="url(#c-k3)"/>
+      <rect x="4.95" y="8.82" width="2.49" height="2.26" rx=".24" fill="url(#c-k2)"/>
+      <rect x="7.92" y="8.82" width="2.48" height="2.26" rx=".24" fill="url(#c-k3)"/>
+      <rect x="10.84" y="8.82" width="2.49" height="2.26" rx=".24" fill="url(#c-k2)"/>
+      <rect x="13.8" y="8.82" width="2.49" height="2.26" rx=".24" fill="url(#c-k1)"/>
+    </g>
+
+    <!-- 全新重绘的船首破浪浪花（闭合渐细流线浪卷 + 多层错落浪瓣 + 无穿模飞沫） -->
+    <g>
+      <!-- 1. 外层冰青翻卷大浪瓣（基部顺海面平滑收尖，向上向左钩卷） -->
+      <path d="M138 206C158 200 174 189 182 175C186 167 183 160 174 158C187 156 198 164 203 176C209 190 230 198 264 200C296 202 326 199 350 194C314 209 266 213 214 211C182 210 156 209 138 206Z" fill="url(#c-curl)"/>
+      <!-- 2. 内层高亮白沫破浪主弧（由粗到细平滑收尖，紧贴船腹吃水线） -->
+      <path d="M158 205C176 198 189 187 194 173C195 168 192 165 187 165C196 164 203 170 206 179C210 192 230 200 264 202C296 204 328 200 356 194C328 205 292 209 254 208C214 207 180 207 158 205Z" fill="url(#c-foam)"/>
+      <!-- 3. 船首外侧副浪花瓣（基部自然顺滑收进海面，无平切边） -->
+      <path d="M148 204C162 194 170 180 166 169C164 164 159 162 154 163C164 159 174 165 176 175C178 185 170 197 156 205Z" fill="#d8fbff" opacity=".78"/>
+      <!-- 4. 船底贴水次级细白沫 -->
+      <path d="M196 205C228 211 268 212 314 206C282 214 240 215 196 205Z" fill="#fff" opacity=".78"/>
+      <!-- 5. 船首上方干净水滴飞沫（完全位于船首外侧空气中） -->
+      <circle cx="170" cy="151" r="2.1" fill="#e8fdff" opacity=".92"/>
+      <circle cx="154" cy="154" r="1.4" fill="#b8f4ff" opacity=".78"/>
+      <circle cx="185" cy="148" r="1.3" fill="#e8fdff" opacity=".82"/>
+    </g>
   </g>
-  <text class="boost-wordmark" x="280" y="315" text-anchor="middle" font-family="Arial,sans-serif" font-size="29" font-weight="800" letter-spacing="-1" fill="#e9faff">Docker<tspan dx="13" fill="#5dd9f5">Boost</tspan></text>
+
+  <!-- 前景高亮流光丝带与轻量呼吸高光脊 -->
+  <path d="M36 218C104 210 162 194 218 198C276 202 326 214 398 204C450 197 490 192 528 196C480 218 416 226 346 222C264 217 196 208 124 220C90 225 60 224 36 218Z" fill="url(#c-rib1)"/>
+  <g class="wave-shimmer" fill="none" stroke-linecap="round">
+    <path d="M60 214C122 204 176 194 232 200C292 206 348 210 416 201C458 196 490 194 516 196" stroke="#48ceff" stroke-opacity=".22" stroke-width="6"/>
+    <path d="M60 214C122 204 176 194 232 200C292 206 348 210 416 201C458 196 490 194 516 196" stroke="url(#c-edge)" stroke-width="2.2"/>
+    <path d="M174 220C244 226 320 226 404 216C444 211 474 209 496 208" stroke="url(#c-edge)" stroke-opacity=".55" stroke-width="1.3"/>
+  </g>
+
+  <!-- 极速飞溅光点与水珠粒子 -->
+  <g class="sparks" fill="#e6fdff">
+    <ellipse cx="182" cy="146" rx="3" ry="1.1" transform="rotate(-22 182 146)" opacity=".9"/>
+    <circle cx="164" cy="160" r="1.7" opacity=".82"/>
+    <ellipse cx="378" cy="182" rx="4.2" ry="1.2" transform="rotate(-8 378 182)" opacity=".9"/>
+    <ellipse cx="418" cy="172" rx="3" ry="1" transform="rotate(-6 418 172)" opacity=".72"/>
+    <circle cx="456" cy="176" r="1.4" opacity=".6"/>
+  </g>
+
+  <!-- 底部品牌字标 -->
+  <g>
+    <text x="280" y="306" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,system-ui,sans-serif" font-size="30" font-weight="800" letter-spacing="-.6"><tspan fill="url(#c-td)">Docker</tspan><tspan dx="1" fill="url(#c-tb)">Boost</tspan></text>
+    <rect x="184" y="318" width="192" height="1.8" rx=".9" fill="url(#c-ul)"/>
+  </g>
 </svg>
