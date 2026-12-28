@@ -198,7 +198,7 @@ test('Docker settings validate before download and produce a typed daemon.json',
     ['mirrors', 'https://user:pass@mirror.example'], ['driver', 'invalid'], ['size', '0m'], ['count', '0']]) {
     assert.ok(configuration({ ...defaults, [key]: value }).error);
   }
-  const { config } = configuration({ root: '/srv/docker', mirrors: 'https://one.example, http://two.example:5000',
+  const { config } = configuration({ root: '/srv/docker', mirrors: 'https://ONE.example:443/, http://two.example:5000, https://one.example',
     driver: 'local', size: '20m', count: '5', live: 'false' });
   assert.deepEqual(config['registry-mirrors'], ['https://one.example', 'http://two.example:5000']);
   assert.equal(config['log-driver'], 'local');

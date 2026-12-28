@@ -1,4 +1,4 @@
-import { parseDocument } from 'yaml';
+import { parse } from 'yaml';
 import { splitImageReference, validPlatform } from '../../common/image-syntax.js';
 
 export const maxInputBytes = 1024 * 1024;
@@ -6,9 +6,7 @@ export const candidateKey = ({ image, platform = '' }) => JSON.stringify([image,
 export const inputError = (message, zh) => Object.assign(new Error(message), { zh });
 
 function composeImages(text) {
-  const doc = parseDocument(text, { uniqueKeys: true, merge: true });
-  if (doc.errors.length) throw doc.errors[0];
-  const value = doc.toJS({ maxAliasCount: 100 });
+  const value = parse(text, { merge: true, maxAliasCount: 100 });
   if (value && typeof value === 'object' && Object.hasOwn(value, 'include')) {
     throw inputError('include is not supported; use docker compose config first', 'include 请先用 docker compose config 展开');
   }

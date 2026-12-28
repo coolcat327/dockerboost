@@ -12,7 +12,7 @@ import { encodeInstallShare, restoreInstallShare } from '../src/client/features/
 import { writeArchive } from '../src/client/common/tar-writer.js';
 import { MemoryDirectory } from './helpers/opfs.mjs';
 import { downloadBundle, readChecksums } from '../src/client/features/install/download.js';
-import { expandNodes, network, nextSerial } from '../src/client/features/install/k3s/nodes.js';
+import { expandNodes, network } from '../src/client/features/install/k3s/nodes.js';
 
 const dir = 'src/client/features/install/k3s/offline';
 const toolkit = Object.fromEntries(readdirSync(dir, { recursive: true }).filter(file => statSync(join(dir, file)).isFile()).map(file => [file, readFileSync(join(dir, file), 'utf8')]));
@@ -159,7 +159,7 @@ test('optional Helm archive is pinned, verified and preserved through offline re
   assert.match(run('bash package.sh repack --check .').stderr, /Helm 官方 SHA-256 不匹配/);
 });
 
-test('Helm CLI installs locally, skips identical binaries and honors disabled or legacy configs', async t => {
+test('Helm CLI installs locally, skips identical binaries and requires an explicit Helm setting', async t => {
   const helm = 'v4.1.0';
   const { cwd, run, files } = await fixture(t, { helm });
   const archive = `release/helm-${helm}-linux-arm64.tar.gz`;
@@ -184,6 +184,8 @@ install_helm "$PWD/bin/helm"`);
   assert.match(install().stderr, /已有不同的 Helm/);
   assert.equal(readFileSync(join(cwd, 'bin/helm'), 'utf8'), 'existing');
   writeFileSync(join(cwd, 'cluster.conf'), files['cluster.conf'].replace(/^HELM_VERSION=.*\n/m, ''));
+  assert.match(install().stderr, /缺少 HELM_VERSION/);
+  writeFileSync(join(cwd, 'cluster.conf'), files['cluster.conf'].replace(helm, 'none'));
   assert.equal(install().status, 0);
   assert.equal(readFileSync(join(cwd, 'bin/helm'), 'utf8'), 'existing');
 });
@@ -522,10 +524,6 @@ test('browser and offline expansion agree on mixed ranges, decimal padding, grou
   assert.equal(servers, 3);
   assert.equal(agents, 13);
   assert.match(files['dist-info.txt'], /nodes=16\nservers=3\nagents=13\n$/);
-  assert.equal(nextSerial(rows, 'gpu'), '016');
-  assert.equal(nextSerial(rows, 'server'), '004');
-  assert.equal(nextSerial(rows, 'storage'), '001');
-  assert.equal(nextSerial(rows, 'worker'), '1002');
   assert.equal(rows[6].name, 'k3s-gpu-010');
   assert.match(files['nodes.conf'], /k3s-gpu-\{008\}/);
   const expanded = run('bash scripts/nodes.sh expand');
@@ -641,7 +639,7 @@ test('installation share accepts only valid configuration fields, round trips K3
     nodes: defaults.nodes + '\nk3s-gpu-{001}|192.168.20.1-10|agent' };
   const hash = encodeInstallShare('k3s', { ...settings, K3S_TOKEN: 'secret-token' });
   assert.deepEqual(restoreInstallShare(hash), { mode: 'k3s', options: settings });
-  assert.deepEqual(restoreInstallShare(hash.replace('&helm=none', '')), { mode: 'k3s', options: settings });
+  assert.equal(restoreInstallShare(hash.replace('&helm=none', '')), null);
   assert.equal(restoreInstallShare(hash.replace('helm=none', 'helm=v2.1.0')), null);
   assert.equal(restoreInstallShare(hash.replace('helm=none', 'helm=v3.19.0')), null);
   assert.throws(() => encodeInstallShare('k3s', { ...settings, helm: 'v3.19.0' }), /SHARE_INVALID/);
@@ -680,13 +678,8 @@ for (const restore of [false, true, 'missing-helm', 'missing-release']) test(`K3
   const globals = {
     window: { location: { origin: 'https://example.com', pathname: '/', search: '' } },
     navigator: { clipboard: { async writeText(url) { copied.push(url); } } },
-    __K3S_EDITOR__: { templates: toolkit, files: Object.keys(toolkit) },
+    __K3S_EDITOR__: { templates: toolkit },
     Option: class { constructor(text, value) { this.textContent = text; this.value = value; } },
-    document: { createElement() {
-      const inputs = ['role', 'group', 'start', 'addresses'].map(key =>
-        ({ ...get(key), dataset: { key }, previousElementSibling: {} }));
-      return { querySelectorAll: () => inputs, querySelector: get };
-    } }
   };
   for (const [key, value] of Object.entries(globals)) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -700,7 +693,6 @@ for (const restore of [false, true, 'missing-helm', 'missing-release']) test(`K3
   assert.equal(requests.mock.callCount(), 2);
   assert.match(requests.mock.calls[0].arguments[0], /k3s\/catalog/);
   assert.match(requests.mock.calls[1].arguments[0], /k3s\/helm\/catalog/);
-  assert.equal(get('.k3s-group-list').children.length, 3);
   assert.equal(fields.nodes.value, defaults.nodes);
   if (shared) {
     assert.equal(fields.arch.value, shared.arch);
@@ -708,6 +700,13 @@ for (const restore of [false, true, 'missing-helm', 'missing-release']) test(`K3
     assert.equal(fields.dir.value, shared.dir);
   }
   assert.match(get('[data-node-preview]').value, /k3s-agent-001/);
+  fields.nodes.value = '\n' + defaults.nodes + '\nbad';
+  get('form').listeners.input();
+  assert.match(get('#k3s-node-status').textContent, /第 5 行/);
+  assert.equal(get('[data-node-preview]').value, '');
+  fields.nodes.value = defaults.nodes;
+  get('form').listeners.input();
+  assert.match(get('#k3s-node-status').textContent, /节点总数 4/);
   assert.ok(!get('fieldset').disabled);
   assert.ok(get('[type=submit]').disabled);
   fields.dir.value = '/data/edited';

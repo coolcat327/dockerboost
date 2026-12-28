@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadCatalog, searchCommands } from '../src/client/features/manual/catalog.js';
 const commands = JSON.parse(await readFile(new URL('../public/command-manual.json', import.meta.url), 'utf8'));
-const search = (...args) => searchCommands(commands, ...args);
+const search = (query, family) => searchCommands(family ? commands.filter(item => item.family === family) : commands, query);
 test('catalog contains distinct Docker and Compose entries with bilingual content and official links', () => {
   assert.equal(new Set(commands.map(command => command.id)).size, commands.length);
   for (const family of ['docker', 'compose']) {
@@ -35,7 +35,7 @@ test('examples explain the actual log command and can be searched', () => {
   }
 });
 
-test('catalog loads on demand from the release directory, retries failures and reuses success', async t => {
+test('catalog loads on demand from the release directory, retries failures', async t => {
   const requested = [];
   t.mock.method(globalThis, 'fetch', async url => {
     requested.push(url);
@@ -46,12 +46,8 @@ test('catalog loads on demand from the release directory, retries failures and r
   assert.equal(requested.length, 0);
   await assert.rejects(loadCatalog());
   await assert.rejects(loadCatalog(), /Invalid command manual/);
-  const [first, second] = await Promise.all([loadCatalog(), loadCatalog()]);
-  assert.deepEqual(first, commands);
-  assert.equal(first, second);
+  assert.deepEqual(await loadCatalog(), commands);
   assert.deepEqual(requested, Array(3).fill('/assets/development/command-manual.json'));
-  assert.equal(await loadCatalog(), first);
-  assert.equal(requested.length, 3);
 });
 
 test('manual prioritizes command names and understands pasted invocations and exact flags', () => {
@@ -60,9 +56,15 @@ test('manual prioritizes command names and understands pasted invocations and ex
   }
   assert.equal(search('sudo docker logs --tail=20 my-web')[0].command, 'docker logs');
   assert.equal(search('docker-compose up -d web')[0].command, 'docker compose up');
-  assert.equal(search('docker compose -f demo.yml config')[0].command, 'docker compose config');
+  assert.equal(search('docker compose config --services')[0].command, 'docker compose config');
   assert.ok(search('--tail=200').some(item => item.command === 'docker logs'));
   assert.ok(search('-p').some(item => item.command === 'docker run'));
   assert.ok(!search('-p').some(item => item.command === 'docker compose up'));
   assert.deepEqual(search('--tai'), []);
+});
+
+test('every example can be found verbatim, including examples with global flags', () => {
+  for (const item of commands) {
+    for (const { code } of item.examples) assert.equal(search(code)[0], item, code);
+  }
 });

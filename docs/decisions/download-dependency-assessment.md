@@ -4,7 +4,7 @@
 
 ## 增量 SHA-256
 
-浏览器 Web Crypto digest 需要完整 BufferSource，不提供增量 update 接口；大文件保持流式处理，不能为计算哈希一次性读入内存。安装包增量哈希使用 @noble/hashes，经 src/client/common/sha256.js 保留 Sha256.update(bytes).hex() 适配。小型归档元数据仍用原生 crypto.subtle.digest，构建脚本继续使用 Node createHash。
+浏览器 Web Crypto digest 需要完整 BufferSource，不提供增量 update 接口；大文件保持流式处理，不能为计算哈希一次性读入内存。安装包增量哈希直接使用 `@noble/hashes` 的 `sha256.create()` 和 `bytesToHex`。小型归档元数据仍用原生 crypto.subtle.digest，构建脚本继续使用 Node createHash。
 
 选择 @noble/hashes 是因为同步增量接口和纯 JavaScript 构建便于适配现有代码，不需要异步 WASM 初始化。验证使用 Node createHash 对照标准向量、分块边界和独立实例；不承诺未经测量的性能提升。
 

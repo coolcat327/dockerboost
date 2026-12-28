@@ -33,7 +33,6 @@ network() {
 
 load_cluster() {
   local file=$1 line key value seen=' ' start end pod_start pod_end dns
-  HELM_VERSION=none
   [[ -s $file ]] || die "缺少 $file"
   # Parse assignments as data. Never source a user-edited configuration.
   while IFS= read -r line || [[ -n $line ]]; do
@@ -57,7 +56,7 @@ load_cluster() {
     seen+="$key "
     printf -v "$key" '%s' "$value"
   done < "$file"
-  for key in K3S_TOKEN K3S_ENDPOINT K3S_DATA_DIR CERT_DAYS POD_CIDR SERVICE_CIDR TRAEFIK SERVICELB LOCAL_STORAGE METRICS_SERVER ETCD_SNAPSHOTS SNAPSHOT_HOURS SNAPSHOT_RETENTION; do
+  for key in K3S_TOKEN HELM_VERSION K3S_ENDPOINT K3S_DATA_DIR CERT_DAYS POD_CIDR SERVICE_CIDR TRAEFIK SERVICELB LOCAL_STORAGE METRICS_SERVER ETCD_SNAPSHOTS SNAPSHOT_HOURS SNAPSHOT_RETENTION; do
     [[ $seen == *" $key "* ]] || die "缺少 $key"
   done
   network "$POD_CIDR"

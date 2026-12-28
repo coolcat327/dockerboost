@@ -22,12 +22,8 @@ export async function writeArchive(writable, entries, { signal } = {}) {
       for (const [name, data, mode = 0o644] of entries) {
         signal?.throwIfAborted();
         const body = controller.add({ name, size: data.size ?? data.byteLength, type: 'file', mode });
-        if (data.stream) await data.stream().pipeTo(body, { signal });
-        else {
-          const writer = body.getWriter();
-          try { await writer.write(data); await writer.close(); }
-          finally { writer.releaseLock(); }
-        }
+        const source = data.stream ? data.stream() : new Response(data).body;
+        await source.pipeTo(body, { signal });
       }
       controller.finalize();
     } catch (error) { controller.error(error); throw error; }

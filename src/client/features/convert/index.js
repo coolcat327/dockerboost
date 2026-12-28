@@ -4,44 +4,40 @@ export const feature = {
   id: 'convert', messages,
   init({ panel, messages }) {
     const input = panel.querySelector('#convert-input'), output = panel.querySelector('#convert-output');
-    const status = panel.querySelector('[data-convert-status]'), notices = panel.querySelector('[data-convert-notices]');
-    let revision = 0, state = 'idle', errorCode = '', warnings = [];
-    const composing = new WeakSet();
-    const render = () => {
+    const status = panel.querySelector('[data-convert-status]'), buttons = panel.querySelectorAll('.copy-all');
+    let revision = 0, feedback = [];
+    function render() {
       const m = messages();
-      status.textContent = state === 'error' ? (m.errors[errorCode] || m.errors.fallback) : m[state];
-      status.classList.toggle('is-error', state === 'error');
-      notices.replaceChildren(...warnings.map(key => { const li = document.createElement('li'); li.textContent = m.warnings[key]; return li; }));
-      notices.hidden = !warnings.length;
-      panel.querySelectorAll('.copy-all').forEach(button => { button.textContent = m.copy; button.disabled = !panel.querySelector('#' + button.dataset.copy).value; });
-    };
-    const clearResult = (source, target) => {
-      revision++; target.value = ''; warnings = []; source.removeAttribute('aria-invalid'); target.removeAttribute('aria-invalid'); panel.querySelectorAll('.copy-all').forEach(button => button.classList.remove('is-copied'));
-    };
-    const update = async (source, target, direction) => {
-      clearResult(source, target);
-      const current = revision;
-      if (!source.value.trim()) { state = 'idle'; render(); return; }
-      state = 'working'; render();
-      let loaded = false;
-      try {
-        const { convert } = await import('./converter.js'); loaded = true;
-        if (current !== revision) return;
-        const result = convert(source.value, direction); target.value = result.output; warnings = result.warnings; state = 'ready';
-      } catch (error) { if (current !== revision) return; errorCode = loaded ? error.message : 'load'; state = 'error'; source.setAttribute('aria-invalid', 'true'); }
+      const failed = typeof feedback === 'string';
+      status.textContent = failed ? m.errors[feedback] || m.errors.fallback : feedback.map(key => m[key]).join('\n');
+      status.classList.toggle('is-error', failed);
+      for (const button of buttons) button.disabled = !panel.querySelector('#' + button.dataset.copy).value;
+    }
+    async function update({ target: source, type, isComposing }) {
+      const current = ++revision;
+      const target = source === input ? output : input;
+      target.value = '';
+      for (const field of [input, output]) field.removeAttribute('aria-invalid');
+      for (const button of buttons) button.classList.remove('is-copied');
+      feedback = type === 'compositionstart' || isComposing || !source.value.trim() ? [] : ['working'];
       render();
-    };
-    const bind = (source, target, direction) => {
-      source.addEventListener('compositionstart', () => { composing.add(source); clearResult(source, target); state = 'idle'; render(); });
-      source.addEventListener('compositionend', () => { composing.delete(source); void update(source, target, direction); });
-      source.addEventListener('input', () => {
-        if (composing.has(source)) { clearResult(source, target); state = 'idle'; render(); }
-        else void update(source, target, direction);
-      });
-    };
-    bind(input, output, 'run-to-compose');
-    bind(output, input, 'compose-to-run');
-    panel.querySelector('form').addEventListener('submit', event => event.preventDefault());
+      if (!feedback.length) return;
+      const engine = await import('./converter.js').catch(() => null);
+      if (current !== revision) return;
+      try {
+        if (!engine) throw new Error('load');
+        const { output: text, warnings } = engine.convert(source.value, source === input ? 'run-to-compose' : 'compose-to-run');
+        target.value = text;
+        feedback = warnings.length ? warnings : ['ready'];
+      } catch (error) {
+        feedback = error.message || 'fallback';
+        source.setAttribute('aria-invalid', 'true');
+      }
+      render();
+    }
+    for (const field of [input, output]) {
+      for (const event of ['input', 'compositionstart', 'compositionend']) field.addEventListener(event, update);
+    }
     render();
     return { setLanguage: render };
   }

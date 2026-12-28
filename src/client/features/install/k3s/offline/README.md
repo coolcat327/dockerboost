@@ -19,7 +19,7 @@
 ## 先统一配置
 
 - cluster.conf 按注释修改，使用 KEY=value，不加引号。K3S_TOKEN 由浏览器随机生成，所有 Server 和 Agent 共用。可在分发前统一替换为高强度随机值。令牌有集群管理权限，务必限制包、目录及副本的访问，chmod 600 cluster.conf，安全备份令牌和 etcd 快照。不要输出配置全文或将包上传到公开地址。首次加入使用短令牌，请在可信内网执行。
-- `HELM_VERSION=none` 表示跳过 Helm 安装。若离线包携带 Helm，可填写 `release/HELM_VERSION` 中的版本（例如 `v4.1.0`）。创建命名配置时模板默认不安装，可按需开启包内版本。旧配置缺少此参数时也跳过 Helm。
+- `HELM_VERSION=none` 表示跳过 Helm 安装。若离线包携带 Helm，可填写 `release/HELM_VERSION` 中的版本（例如 `v4.1.0`）。创建命名配置时模板默认不安装，可按需开启包内版本。此项必填。
 - nodes.conf 每行写名称或编号模板|IPv4 地址或范围|角色。保持一个 server-init，其余为 server 或 agent。Server 默认参与调度，使用内置 etcd 和 containerd。建议至少三台奇数个 Server。
 - K3S_ENDPOINT 留空时使用 server-init 的 IP。生产环境建议指定预先配置好的高可用 VIP，连接 6443 并转发到可用 Server。默认单 IP 不能提供接入地址故障转移。Pod 和 Service 网段不能与主机网络重叠。建群后请保持集群参数一致。
 

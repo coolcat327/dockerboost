@@ -21,11 +21,11 @@ DockerBoost is a Docker toolkit for Cloudflare Workers and EdgeOne Pages. Genera
 | Tab | What it does |
 | --- | --- |
 | Install | Install Docker online or download an offline bundle for Docker + Compose or K3s with node settings |
-| Setup | Generate mirror setup and restore commands that attempt a rollback if Docker fails to restart |
+| Setup | Copy mirror JSON or expand the Linux setup and restore commands, which try to roll back a failed restart |
 | Pull | Generate pull and tag commands by platform, including for image lists and Compose files |
 | Download | Download image TARs in the browser or terminal. Both support batches, and the browser has stop and retry controls |
-| Convert | Convert common `docker run` and Compose settings in the browser with warnings for omitted options |
-| Manual | Paste Docker or Compose commands or search by option or task to find examples |
+| Convert | Convert common `docker run` and Compose settings locally. Ports and volumes require short syntax. Unknown run flags stop conversion. |
+| Manual | Find Docker and Compose examples by command name, option or task |
 
 Pull and Download share single-image selections. Choose a source manually or automatically for individual images. Batch queues choose sources automatically and support both bulk and per-image platform selection. Share Docker and K3s installation settings, individual image settings, or a download queue with a link. The browser creates the link locally and looks up image or release information when the link opens.
 
@@ -91,7 +91,7 @@ The clips simplify the interface. See the next section for the requirements that
 
 ### Offline K3s installation
 
-Under **Install → K3s**, choose a release, architecture (ARM64 by default) and optional Helm 4 version (disabled by default). Enter IP ranges by role or custom name group, preview node numbering starting at 001, and configure the VIP, networks, components and snapshot policy. Defaults are three schedulable servers and one agent with embedded etcd and containerd. Download in the browser or copy the command to a connected Linux terminal. **Download once per cluster** and securely distribute the same TAR to all nodes. Each new download generates a different token locally.
+Under **Install → K3s**, choose a release, architecture (ARM64 by default) and optional Helm 4 version (disabled by default). Edit the prefilled `nodes.conf` with one name pattern, IP range and role per line, preview the expanded nodes, and configure the VIP, networks, components and snapshot policy. Defaults are three schedulable servers and one agent with embedded etcd and containerd. Download in the browser or copy the command to a connected Linux terminal. **Download once per cluster** and securely distribute the same TAR to all nodes. Each new download generates a different token locally.
 
 Extract the archive, enter `k3s-offline/` and review `cluster.conf` and `nodes.conf`. Run `sudo bash install.sh` on the first server, then the remaining servers and finally agents. After installation, optionally match the Linux hostname to the node name, or run `sudo bash scripts/set-hostname.sh` later. Run `bash package.sh` to create, copy, validate and package multiple cluster configurations offline. To expand, retain the original token and append nodes before repacking. Before uninstalling, back up node data and preview the operation with `sudo bash uninstall.sh --dry-run`. See the [bundled guide](src/client/features/install/k3s/offline/README.md) for prerequisites, offline cluster creation, certificate checks and removal.
 

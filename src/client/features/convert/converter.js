@@ -1,109 +1,127 @@
-import { parse, stringify } from 'yaml';
 import shell from 'shell-quote';
+import { parse, stringify } from 'yaml';
 import { splitImageReference } from '../../../common/image-syntax.js';
-import { shellQuote } from '../../common/shell-quote.js';
-import { appendOption, fail, fields, literal, mapping, options, parseMount, repeated, switches } from './options.js';
+import options from './options.js';
+
+const byFlag = new Map(options.flatMap(([field, kind, ...flags]) => flags.map(flag => [flag, { field, kind }])));
+const byField = new Map(options.filter(([field]) => field).map(([field, kind, flag]) => [field, { kind, flag }]));
 
 export const inputLimit = 64 * 1024;
 
-// shell-quote accepts unfinished quotes and expands variables. Protect literal dollars
-// before tokenization and only join lines where the shell would consume the backslash.
-function tokenize(input) {
-  const source = input.trim().replaceAll('\r\n', '\n');
-  let quote = '', line = '';
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
-    if (ch === '\\' && quote !== "'") {
-      if (++i === source.length) fail('shell');
-      if (source[i] !== '\n') line += ch + source[i];
-      continue;
-    }
-    if (ch === '\n' && !quote) fail('run');
-    if (quote !== "'") {
-      if (ch === '`' || (ch === '$' && source[i + 1] === '(')) fail('shell');
-      if (ch === '$') line += '\\';
-    }
-    if (quote === ch) quote = '';
-    else if (!quote && (ch === "'" || ch === '"')) quote = ch;
-    line += ch;
-  }
-  if (quote || line.includes('\0')) fail('shell');
-  const tokens = shell.parse(line);
-  if (tokens.some(token => typeof token !== 'string')) fail('shell');
+const fail = code => { throw new Error(code); };
+const mapping = value => value && typeof value === 'object' && !Array.isArray(value);
+const volumePrefix = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*(?=:)/;
+
+function literal(value) {
+  if (!['string', 'number', 'boolean'].includes(typeof value) || String(value).includes('\0')) fail('result');
+  return String(value).replace(/\$\$|\$(?=[{A-Za-z_])/g, match => match === '$$' ? '$' : fail('variables'));
+}
+
+// shell-quote expands dollars and tolerates unfinished quotes. Leave all
+// word splitting and detection of shell operators, comments and globs to it.
+function words(input, run = false) {
+  const source = input.trimStart().replaceAll('\r\n', '\n');
+  const syntax = /'[^']*'|"(?:[^"\\]|\\.)*"|\\.|['"\\]|\n\s*|\$['"]|[$`#|&;()<>*?]/gs;
+  const command = source.replace(syntax, (part, i) => {
+    if (part === '\\\n') return '';
+    if (part.startsWith('\n')) return run && i + part.length < source.length ? fail('run') : ' ';
+    if (part === '\\*' || part === '\\?') return "'" + part[1] + "'";
+    if (part === '$' || (part === '#' && i && !/\s/.test(source[i - 1]))) return '\\' + part;
+    if (part.length === 1 && /['"\\]/.test(part)) fail('shell');
+    if (part.startsWith('"')) return part.replace(/\\.|`|\$\(|\$/gs, ch => {
+      if (ch === '\\\n') return '';
+      if (run && (ch === '`' || ch === '$(')) fail('shell');
+      return ch.startsWith('$') ? '\\' + ch : ch === '\\`' ? '`' : ch;
+    });
+    if (part.startsWith('$') || (run && part === '`')) fail('shell');
+    return run || part.length > 1 ? part : "'" + part + "'";
+  });
+  const tokens = shell.parse(command);
+  if (tokens.some(token => typeof token !== 'string' || token.includes('\0'))) fail('shell');
   return tokens;
 }
 
-const lifecycle = new Set(['-d', '--detach', '--rm']);
-const escape = token => token.replaceAll('$', () => '$$');
+function omitHostPorts(settings, warnings) {
+  if (settings.network_mode === 'host' && settings.ports != null) {
+    delete settings.ports;
+    warnings.add('host');
+  }
+}
 
 function toCompose(input, warnings) {
-  const tokens = tokenize(input);
+  const tokens = words(input, true).map(word => word.replaceAll('$', () => '$$'));
   let i = tokens[1] === 'container' ? 2 : 1;
   if (tokens[0] !== 'docker' || tokens[i++] !== 'run') fail('run');
-  const values = {}, notes = [];
+  const values = {};
   while (tokens[i]?.startsWith('-')) {
     const token = tokens[i++];
     if (token === '--') break;
-    const [, flag, inline] = token.match(/^(--[^=]+|-.)=?(.*)$/s) || [];
-    if (!flag) fail('run');
-    const field = fields.get(flag);
-    const attached = token !== flag;
-    if (lifecycle.has(flag) || switches.has(field)) {
-      const grouped = flag.length === 2 && attached && !token.startsWith(flag + '=');
-      if (grouped) tokens[--i] = '-' + inline;
-      else if (attached && !['true', 'false'].includes(inline)) fail('result');
-      if (field) values[field] = inline !== 'false';
-      else warnings.add('lifecycle');
-      continue;
+    const long = token.startsWith('--') ? token.split('=', 1)[0] : '';
+    // Only short toggles can precede another flag in the same word.
+    for (let end = long.length || 2; ; end++) {
+      const flag = long || '-' + token[end - 1];
+      if (flag === '--mount') fail('short');
+      const { field, kind } = byFlag.get(flag) ?? fail('option');
+      if (kind === 'toggle') {
+        const state = token[end] === '=' ? token.slice(end + 1) : 'true';
+        if (state !== 'true' && state !== 'false') fail('option');
+        if (field) values[field] = state === 'true';
+        else warnings.add('lifecycle');
+        if (end < token.length && token[end] !== '=') continue;
+      } else {
+        const value = end < token.length ? token.slice(end).replace(/^=/, '') : tokens[i++] ?? fail('image');
+        if (field === 'network_mode' && field in values) fail('option');
+        if (field === 'entrypoint') values.entrypoint = value ? [value] : [];
+        else if (kind === 'value') values[field] = value;
+        else (values[field] ??= []).push(value);
+      }
+      break;
     }
-    if (!field) {
-      // Without an explicit value we cannot tell an option argument from the image.
-      if (!attached) fail('option');
-      notes.push('# ' + JSON.stringify(token));
-      warnings.add('options');
-      continue;
-    }
-    const raw = attached ? inline : tokens[i++];
-    if (raw === undefined) fail('image');
-    const value = escape(raw);
-    if (field === 'network_mode' && values.network_mode) fail('option');
-    if (repeated.has(field)) (values[field] ??= []).push(flag === '--mount' ? parseMount(value) : value);
-    else values[field] = field === 'entrypoint' ? (value ? [value] : []) : value;
   }
   const image = tokens[i++], ref = splitImageReference(image);
   if (!ref) fail('image');
   const name = ref.repository.split('/').at(-1);
   const service = { image }, doc = { services: { [name]: service } };
-  if (values.network_mode === 'host') {
-    delete values.ports;
-    warnings.add('host');
-  } else if (values.network_mode && !/^(bridge|none|container:.+)$/.test(values.network_mode)) {
-    const network = values.network_mode;
+  omitHostPorts(values, warnings);
+  const network = values.network_mode;
+  if (network && !/^(host|bridge|none|container:.+)$/.test(network)) {
     doc.networks = { [network]: { external: true } };
     service.networks = [network];
     delete values.network_mode;
   }
   for (const mount of values.volumes || []) {
-    const source = typeof mount === 'string' ? mount.split(':')[0] : mount.type === 'volume' && mount.source;
-    if (source && /^[\w.-]+$/.test(source) && source !== '.' && source !== '..') {
-      (doc.volumes ??= Object.create(null))[source] = { external: true };
-    }
+    const source = mount.match(volumePrefix)?.[0];
+    if (source) (doc.volumes ??= Object.create(null))[source] = { external: true };
   }
-  for (const [key] of options) if (key in values) service[key] = values[key];
-  if (values.entrypoint) service.entrypoint = values.entrypoint;
-  if (tokens.length > i) {
-    service.command = tokens.slice(i).map(escape);
-    warnings.add('command');
-  }
+  for (const key of byField.keys()) if (key in values) service[key] = values[key];
+  if (tokens.length > i) service.command = tokens.slice(i);
   if (input.includes('$')) warnings.add('variablesRun');
   if (doc.volumes || doc.networks) warnings.add('external');
-  return [...notes, stringify(doc)].join('\n');
+  return stringify(doc, { blockQuote: false, lineWidth: 0 });
 }
 
-const args = value => value == null ? [] : Array.isArray(value) ? value.map(literal) : tokenize(literal(value));
-const runFlags = new Map(options.map(([field, flag]) => [field, flag]));
-const special = new Set(['image', 'networks', 'command', 'entrypoint']);
-const quote = token => /^[A-Za-z0-9_./:@%+=,-]+$/.test(token) ? token : shellQuote(token);
+const args = value => value == null ? [] : Array.isArray(value) ? value.map(literal) : words(literal(value));
+
+function optionValues(field, kind, value, volumes) {
+  if (kind === 'value') return [literal(value)];
+  if (mapping(value) && ['environment', 'labels', 'sysctls', 'extra_hosts'].includes(field)) {
+    return Object.entries(value).map(([key, item]) => {
+      if (!key || /[=\0]/.test(key)) fail('result');
+      return item === null ? key : key + '=' + literal(item);
+    });
+  }
+  const items = Array.isArray(value) ? value : [value];
+  return items.map(item => {
+    if (mapping(item) && (field === 'volumes' || field === 'ports')) fail('short');
+    if (field !== 'volumes') return literal(item);
+    return literal(item).replace(volumePrefix, source => {
+      if (!volumes || !Object.hasOwn(volumes, source)) return source;
+      const name = volumes[source]?.name ?? source;
+      if (typeof name !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) fail('result');
+      return name;
+    });
+  });
+}
 
 function toRun(input, warnings) {
   const doc = parse(input, { merge: true, maxAliasCount: 50 });
@@ -112,30 +130,35 @@ function toRun(input, warnings) {
   if (!services.length) fail('compose');
   if (services.length > 100) fail('services');
   if (doc.networks || doc.volumes || doc.name) warnings.add('external');
-  const commands = [];
-  for (const service of services) {
-    if (typeof service?.image !== 'string' || !splitImageReference(literal(service.image))) fail('image');
+  warnings.add('review');
+  return services.map(service => {
+    const { image, networks, entrypoint, command, ...settings } = service ?? {};
+    if (typeof image !== 'string' || !splitImageReference(literal(image))) fail('image');
+    omitHostPorts(settings, warnings);
     const tokens = ['docker', 'run', '-d'];
-    for (const [field, value] of Object.entries(service)) {
-      if (value == null || special.has(field) || field.startsWith('x-')) continue;
-      const flag = runFlags.get(field);
-      if (!flag) { warnings.add('orchestration'); continue; }
-      if (field === 'ports' && service.network_mode === 'host') { warnings.add('host'); continue; }
-      appendOption(tokens, field, flag, value);
+    for (const [field, value] of Object.entries(settings)) {
+      if (value == null || field.startsWith('x-')) continue;
+      const option = byField.get(field);
+      if (!option) { warnings.add('orchestration'); continue; }
+      const { flag, kind } = option;
+      if (kind === 'toggle') {
+        if (typeof value !== 'boolean') fail('result');
+        tokens.push(value ? flag : flag + '=false');
+      } else {
+        for (const item of optionValues(field, kind, value, doc.volumes)) tokens.push(flag, item);
+      }
     }
-    if (service.networks) {
-      if (service.network_mode || !(Array.isArray(service.networks) || mapping(service.networks))) fail('result');
-      const networks = Array.isArray(service.networks) ? service.networks : Object.keys(service.networks);
-      for (const network of networks) tokens.push('--network', literal(doc.networks?.[network]?.name ?? network));
+    if (networks) {
+      if (settings.network_mode || !(Array.isArray(networks) || mapping(networks))) fail('result');
+      for (const key of Array.isArray(networks) ? networks : Object.keys(networks)) {
+        tokens.push('--network', literal(doc.networks?.[key]?.name ?? key));
+      }
       warnings.add('external');
     }
-    const entry = args(service.entrypoint);
-    if (service.entrypoint != null) tokens.push('--entrypoint', entry[0] ?? '');
-    tokens.push(service.image, ...entry.slice(1), ...args(service.command));
-    commands.push(tokens.map(quote).join(' '));
-  }
-  warnings.add('review');
-  return commands.join('\n\n');
+    const entry = args(entrypoint);
+    if (entrypoint != null) tokens.push('--entrypoint', entry.shift() ?? '');
+    return shell.quote([...tokens, image, ...entry, ...args(command)]);
+  }).join('\n\n');
 }
 
 export function convert(input, direction) {

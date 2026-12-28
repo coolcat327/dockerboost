@@ -74,34 +74,9 @@
 [data-panel="install"] .k3s-four { align-items:start; }
 [data-panel="install"] :is(.k3s-nodes p,.k3s-field-hint) { margin:0; color:var(--muted); font-size:.875rem; line-height:1.7; overflow-wrap:break-word; }
 [data-panel="install"] .k3s-nodes .has-error { color:var(--error); }
-[data-panel="install"] .k3s-group-list:not(:empty) {
-  margin-top:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface);
-}
-[data-panel="install"] .k3s-group {
-  display:grid; grid-template-columns:minmax(0,1fr); align-items:end; gap:14px; padding:16px;
-}
-[data-panel="install"] .k3s-group + .k3s-group { border-top:1px solid var(--line); }
-[data-panel="install"] .k3s-group-footer {
-  display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; margin:14px 0;
-}
-[data-panel="install"] :is(.k3s-base-header,.k3s-nodes) .generate-button {
+[data-panel="install"] .k3s-base-header .generate-button {
   min-height:2.75rem; padding:9px 14px; gap:7px; font-size:.875rem; border-radius:8px;
 }
-[data-panel="install"] .k3s-nodes .generate-button::before {
-  width:14px; height:14px; flex-basis:14px;
-  background:linear-gradient(currentColor,currentColor) center / 100% 2px no-repeat;
-}
-[data-panel="install"] .k3s-nodes [data-add-group] { border-color:var(--focus-line); color:var(--cyan); background:var(--accent-soft); }
-[data-panel="install"] .k3s-nodes [data-add-group]::before {
-  background:linear-gradient(currentColor,currentColor) center / 100% 2px no-repeat,
-             linear-gradient(currentColor,currentColor) center / 2px 100% no-repeat;
-}
-[data-panel="install"] .k3s-group button { color:var(--muted); }
-[data-panel="install"] .k3s-group button:is(:hover,:focus-visible):enabled {
-  border-color:var(--error); color:var(--error); background:var(--surface-2);
-}
-[data-panel="install"] .k3s-group :is(input,select) { min-height:2.75rem; padding-inline-start:12px; }
-[data-panel="install"] .k3s-group select { background-position:calc(100% - 19px) center,calc(100% - 14px) center; }
 [data-panel="install"] :where(.k3s-inventory,.k3s-inventory > div) {
   display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0;
 }
@@ -131,10 +106,6 @@
 @container workspace (max-width:30rem) {
   [data-panel="install"] .install-actions { gap:8px; }
 }
-@container workspace (width < 33.75rem) {
-  [data-panel="install"] .k3s-group { grid-template-columns:minmax(0,1fr) minmax(0,1fr); padding:12px; gap:12px; }
-  [data-panel="install"] .k3s-group > :is(:first-child,:nth-child(4),button) { grid-column:1 / -1; }
-}
 @container workspace (min-width:33.75rem) {
   .install-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .install-actions { grid-column:1 / -1; gap:18px; }
@@ -142,8 +113,6 @@
   [data-panel="install"] .docker-settings-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
   [data-panel="install"] .docker-log-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
   [data-panel="install"] .docker-full-row { grid-column:1 / -1; }
-  [data-panel="install"] .k3s-group { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:span 2; }
 }
 @container workspace (min-width:47.5rem) {
   [data-panel="install"] :is(.install-package-grid,.k3s-inventory,.k3s-workflows) { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -160,9 +129,4 @@
   [data-panel="install"] :is(.docker-base-fields,.k3s-base-fields) > :first-child { grid-column:auto; }
   [data-panel="install"] .k3s-actions { align-self:start; margin-top:calc(.9375rem * 1.5 + 9px); }
   [data-panel="install"] .k3s-four { grid-template-columns:repeat(4,minmax(0,1fr)); }
-  [data-panel="install"] .k3s-group { grid-template-columns:1.45fr 1.25fr 1fr 2.5fr 7rem; }
-  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:auto; }
-  [data-panel="install"] .k3s-group + .k3s-group label {
-    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
-  }
 }

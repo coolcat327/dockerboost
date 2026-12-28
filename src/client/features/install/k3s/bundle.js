@@ -16,7 +16,6 @@ export function templateDefaults(toolkit) {
     .map(([, key, value]) => [key, value]));
   const defaults = { nodes: toolkit['templates/nodes.conf.example'].replace(nodeHeader, '').trim() };
   for (const [key, field] of Object.entries(fields)) {
-    if (key === 'HELM_VERSION' && values[key] === undefined) { defaults[field] = 'none'; continue; }
     if (values[key] === undefined) throw new Error(`Missing ${key} in cluster.conf.example`);
     defaults[field] = values[key];
   }
@@ -29,7 +28,6 @@ export function configuration(toolkit, options, token = '******') {
     'nodes.conf': header + options.nodes.trim() + '\n',
     'cluster.conf': toolkit['templates/cluster.conf.example'].replace(/^([A-Z_0-9]+)=.*$/gm, (line, key) => {
       if (key === 'K3S_TOKEN') return key + '=' + token;
-      if (key === 'HELM_VERSION') return key + '=' + (options.helm || 'none');
       return fields[key] ? key + '=' + options[fields[key]] : line;
     })
   };
@@ -42,7 +40,7 @@ export function terminalConfiguration(toolkit, options) {
 }
 
 export function bundlePlan(options) {
-  const { arch, release, helm = 'none' } = options;
+  const { arch, release, helm } = options;
   if (!['amd64', 'arm64'].includes(arch) || !validK3sRelease(release)) throw new Error('Invalid K3s release');
   if (helm !== 'none' && !validHelmRelease(helm)) throw new Error('Invalid Helm release');
   const binary = arch === 'amd64' ? 'release/k3s' : 'release/k3s-arm64';
@@ -74,7 +72,7 @@ export function createPlan(options, toolkit) {
     ...(validHelmRelease(options.helm) ? { 'release/HELM_VERSION': `${options.helm}\n` } : {}),
     'dist-info.txt': [
       'package=k3s-offline', 'source=web', ...packingTime(),
-      `release=${options.release}`, `arch=${options.arch}`, `helm=${options.helm || 'none'}`,
+      `release=${options.release}`, `arch=${options.arch}`, `helm=${options.helm}`,
       `nodes=${servers + agents}`, `servers=${servers}`, `agents=${agents}`, ''
     ].join('\n')
   };

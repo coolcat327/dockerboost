@@ -1,6 +1,7 @@
+import { dockerFiles } from '../toolkit-files.js';
 import { validDockerVersion } from '../../../../common/install-versions.js';
 import { fillVersions, loadCatalog, loadToolkit } from '../resources.js';
-import { defaults, configuration, bundleFiles, logDriversWithRotation } from './bundle.js';
+import { defaults, configuration, bundlePlan, bundleFiles, logDriversWithRotation } from './bundle.js';
 import { downloadBundle } from '../download.js';
 import { shellQuote } from '../../../common/shell-quote.js';
 import { buildVersion, staticAssetUrl } from '../../../common/download-cache-policy.js';
@@ -56,10 +57,8 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
   });
   const inputMap = Object.fromEntries(inputs);
   let config;
-  const version = buildVersion;
   let selectedArch = '', selectedArchLabel = '', requestedDocker = '', requestedCompose = '';
   const currentArch = panel.querySelector('#install-arch-current');
-  let hasVersions = false;
   const download = panel.querySelector('#install-download');
   const share = panel.querySelector('#install-share');
   const status = panel.querySelector('#install-status');
@@ -72,26 +71,23 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     track: progressTrack, fill: progressTrack.querySelector('progress'), icon: progressTrack.querySelector('img')
   });
   let controller, catalogController;
-  let sharing = false, text = translations['zh-CN'], state = 'chooseArch', downloadCommand = '';
+  let sharing = false, text = translations['zh-CN'], state = 'chooseArch';
   const setStatus = (key) => { state = key; progress.info(text[key]); };
-  const renderCommand = () => { command.textContent = downloadCommand || text.waiting; copyCommand.disabled = !downloadCommand; };
-  const bundleName = () => `docker-offline-${selectedArch}-docker-${docker.value}-compose-${compose.value}`;
+  const selection = () => ({ arch: selectedArch, docker: docker.value, compose: compose.value });
   const renderPackage = () => {
-    const readyBundle = docker.value && compose.value;
-    panel.querySelector('#install-package-name').textContent = readyBundle ? `${bundleName()}.tar` : text.package;
+    const plan = docker.value && compose.value && bundlePlan(selection());
+    panel.querySelector('#install-package-name').textContent = plan ? plan.filename : text.package;
     const preview = panel.querySelector('#install-package-tree');
-    preview.classList.toggle('has-directory-tree', !!readyBundle);
-    preview.textContent = readyBundle ? packageTree(bundleName(), [
-      'readme.md', 'dist-info.txt', 'scripts/common.sh', `docker-${docker.value}.tgz`,
-      'docker-compose', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'SHA256SUMS'
+    preview.classList.toggle('has-directory-tree', !!plan);
+    preview.textContent = plan ? packageTree(plan.folder, [
+      ...dockerFiles, 'dist-info.txt', ...plan.assets.map(([, name]) => name), 'SHA256SUMS'
     ]) : text.waiting;
   };
   const ready = () => {
     const busy = !!controller;
     arch.disabled = busy;
     share.disabled = busy || sharing || !config;
-    docker.disabled = busy || !hasVersions;
-    compose.disabled = busy || !hasVersions;
+    docker.disabled = compose.disabled = busy || !selectedArch || !docker.options.length;
     settings.disabled = busy;
     download.disabled = !busy && (!docker.value || !compose.value || !config);
     download.textContent = busy ? text.stop : text.download;
@@ -99,8 +95,8 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
   };
   const currentOptions = () => Object.fromEntries(inputs.map(([key, input]) => [key, input.value.trim()]));
   const shareMessages = () => text === translations.en ? messages.en : messages['zh-CN'];
-  const invalidate = () => {
-    downloadCommand = '';
+  const renderConfig = () => {
+    let downloadCommand = '';
     const options = currentOptions();
     const usesRotation = logDriversWithRotation.has(options.driver);
     inputMap.size.disabled = !usesRotation;
@@ -112,14 +108,17 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     daemonPreview.textContent = config ? JSON.stringify(config, null, 2) : text.previewInvalid;
     copyDaemon.disabled = !config;
     if (docker.value && compose.value && config) {
-      const args = [window.location.origin, selectedArch, docker.value, compose.value, version];
-      if (inputs.some(([key, input]) => input.value.trim() !== defaults[key])) args.push(JSON.stringify(config));
+      const args = [window.location.origin, selectedArch, docker.value, compose.value, buildVersion];
+      if (inputs.some(([key]) => options[key] !== defaults[key])) args.push(JSON.stringify(config));
       downloadCommand = `curl -fsSL -o .download-docker.sh ${shellQuote(`${window.location.origin}${staticAssetUrl('download-docker.sh')}`)} && sh .download-docker.sh ${args.map(shellQuote).join(' ')}`;
     }
-    renderCommand(); renderPackage(); ready();
+    command.textContent = downloadCommand || text.waiting;
+    copyCommand.disabled = !downloadCommand;
+    ready();
   };
-  settings.addEventListener('input', invalidate);
-  settings.addEventListener('change', invalidate);
+  const renderSelection = () => { renderPackage(); renderConfig(); };
+  settings.addEventListener('input', renderConfig);
+  settings.addEventListener('change', renderConfig);
   function labelMissingVersions() {
     for (const [select, requested] of [[docker, requestedDocker], [compose, requestedCompose]]) {
       if (select.options[0]?.value === '') select.options[0].textContent = requested + ' · ' + text.versionUnavailable;
@@ -131,8 +130,7 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     const { signal } = catalogController;
     docker.replaceChildren();
     compose.replaceChildren();
-    hasVersions = false;
-    invalidate();
+    renderSelection();
     setStatus('loading');
     try {
       const data = await loadCatalog('catalog?arch=' + selectedArch, signal);
@@ -142,12 +140,11 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
         throw new Error('Invalid Docker / Compose versions');
       }
       if (!lists.every(list => list.length)) return setStatus('unavailable');
-      hasVersions = true;
       const missingDocker = fillVersions(docker, data.docker, requestedDocker);
       const missingCompose = fillVersions(compose, data.composeVersions, requestedCompose);
       labelMissingVersions();
       setStatus(missingDocker || missingCompose ? 'versionUnavailable' : 'ready');
-      invalidate();
+      renderSelection();
     } catch (error) {
       if (signal.aborted) return;
       state = 'error';
@@ -172,7 +169,7 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     return load();
   }
   arch.addEventListener('change', () => selectArch());
-  const onVersionChange = () => { invalidate(); if (docker.value && compose.value) setStatus('ready'); };
+  const onVersionChange = () => { renderSelection(); if (docker.value && compose.value) setStatus('ready'); };
   docker.addEventListener('change', onVersionChange);
   compose.addEventListener('change', onVersionChange);
   share.addEventListener('click', () => {
@@ -188,15 +185,11 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     try {
       state = 'transfer';
       ready();
-      const selection = { arch: selectedArch, docker: docker.value, compose: compose.value };
-      const q = new URLSearchParams({ ...selection, version });
-      const snapshot = config;
-      const filename = `${bundleName()}.tar`;
-      await downloadBundle({ filename, signal, progress, text, async plan(attemptSignal) {
+      const selected = selection(), snapshot = config;
+      const bundle = bundlePlan(selected);
+      await downloadBundle({ filename: bundle.filename, signal, progress, text, async plan(attemptSignal) {
         const toolkit = await loadToolkit('docker', attemptSignal);
-        const files = bundleFiles(toolkit, selection, snapshot);
-        const asset = kind => `/api/install/asset?${q}&kind=${kind}`;
-        return { files, editable: ['daemon.json'], assets: [[asset('docker'), `docker-${selection.docker}.tgz`], [asset('compose'), 'docker-compose']] };
+        return { ...bundle, files: bundleFiles(toolkit, selected, snapshot) };
       } });
     } catch (error) {
       progress.fail(error, signal.aborted);
@@ -206,7 +199,7 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     }
   });
   void clearDownloadCaches().catch(() => {});
-  invalidate(); renderArch(); setStatus('chooseArch');
+  renderSelection(); renderArch(); setStatus('chooseArch');
   let pendingShared = shared;
   return { setLanguage(message) {
     text = translations[message === messages.en ? 'en' : 'zh-CN'];
@@ -219,7 +212,7 @@ export function initDocker(panel, { flash = () => {}, shared } = {}) {
     } else if (state === 'versionUnavailable') {
       labelMissingVersions();
     }
-    invalidate();
+    renderSelection();
     if (state !== 'transfer' && text[state]) progress.info(text[state]);
     if (pendingShared) {
       const restored = pendingShared;

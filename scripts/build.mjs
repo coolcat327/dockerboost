@@ -1,3 +1,5 @@
+import { dockerFiles, k3sFiles } from '../src/client/features/install/toolkit-files.js';
+import options from '../src/client/features/convert/options.js';
 import { inputDirectories, inputFiles } from './build-inputs.mjs';
 import { config } from '../config.js';
 import { build } from 'esbuild';
@@ -52,6 +54,9 @@ await cp(publicDir, assetDir, {
   },
 });
 
+const licenses = ['shell-quote', '@unabandoned/composerize-ts'].map(pkg => readFile(resolve(root, 'node_modules', pkg, 'LICENSE'), 'utf8'));
+await writeFile(resolve(assetDir, 'converter-licenses.txt'), (await Promise.all(licenses)).join('\n'));
+
 // Only publish files explicitly included in each offline kit.
 async function publishToolkit(kind, files) {
   const dir = resolve(root, 'src/client/features/install', kind);
@@ -69,14 +74,8 @@ async function publishToolkit(kind, files) {
   return kit;
 }
 
-await publishToolkit('docker', [
-  'readme.md', 'daemon.json', 'docker.service', 'install_docker.sh', 'uninstall_docker.sh', 'scripts/common.sh'
-]);
-const toolkit = await publishToolkit('k3s', [
-  'README.md', 'install.sh', 'uninstall.sh', 'package.sh',
-  'scripts/common.sh', 'scripts/server-install.sh', 'scripts/agent-install.sh', 'scripts/nodes.sh', 'scripts/set-hostname.sh',
-  'templates/cluster.conf.example', 'templates/nodes.conf.example'
-]);
+await publishToolkit('docker', dockerFiles);
+const toolkit = await publishToolkit('k3s', k3sFiles);
 
 const buildOptions = {
   absWorkingDir: root,
@@ -92,10 +91,9 @@ const result = await build({
   ...buildOptions,
   define: {
     ...buildOptions.define,
-    // The editor needs only the two templates and the file list before download.
+    // The editor needs only the two templates before download.
     __K3S_EDITOR__: JSON.stringify({
       templates: Object.fromEntries(Object.entries(toolkit).filter(([name]) => name.startsWith('templates/'))),
-      files: Object.keys(toolkit),
     }),
   },
   entryPoints: {
@@ -103,6 +101,9 @@ const result = await build({
     app: 'src/client/styles/index.css',
   },
   external: ['./fonts/*'],
+  plugins: [{ name: 'compose-options', setup(builder) {
+    builder.onLoad({ filter: /features[\\/]convert[\\/]options\.js$/ }, () => ({ loader: 'json', contents: JSON.stringify(options) }));
+  } }],
   format: 'esm',
   // Split at loading stages (intro, tools, converter), not at every tool tab.
   // esbuild may share large dependencies such as YAML between those stages.
@@ -178,6 +179,5 @@ const html = sourceHtml
   .replaceAll('/app.bundle.js', outputFor('src/client/bootstrap.js'))
   .replaceAll('/docker-icon.svg', iconPath)
   .replaceAll('/github-icon.svg', githubIconPath)
-  .replaceAll('/converter-licenses.txt', `/assets/${version}/converter-licenses.txt`)
   .replaceAll(`"${heroSource}"`, `"${heroPath}"`);
 await writeFile(index, html);

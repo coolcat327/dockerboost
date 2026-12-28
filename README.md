@@ -21,11 +21,11 @@ DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中
 | 站内标签 | 用途 |
 | --- | --- |
 | 安装 | 在线安装 Docker，或下载 Docker + Compose 离线包、带节点配置的 K3s 离线包 |
-| 配置 | 生成镜像加速配置和恢复命令，Docker 重启失败时尝试回滚 |
+| 配置 | 复制镜像加速 JSON，或展开 Linux 写入与恢复命令，重启失败时尝试回滚 |
 | 拉取 | 按镜像和架构生成拉取及标签命令，支持批量导入镜像列表或 Compose |
 | 下载 | 在浏览器或终端将镜像下载为 TAR，支持批量下载及浏览器内停止、重试 |
-| 转换 | 在浏览器内互转 `docker run` 和 Compose 常用配置，提示未转换的选项 |
-| 手册 | 粘贴 Docker 或 Compose 命令，或按参数和用途查找示例 |
+| 转换 | 在浏览器内互转 `docker run` 和 Compose 常用配置，端口和挂载仅支持短格式，遇到未知运行参数时停止转换 |
+| 手册 | 按 Docker 或 Compose 命令名、参数和用途查找示例 |
 
 拉取与下载共享单个镜像的选择。单镜像支持自动或手动选源，批量队列自动选源，架构可统一设置或逐项调整。Docker 和 K3s 安装配置、单镜像参数和下载队列都可以通过链接分享。链接由浏览器在本地生成，打开后再查询镜像或版本信息。
 
@@ -91,7 +91,7 @@ DockerBoost 把 Docker 安装、镜像加速、拉取命令和离线归档集中
 
 ### K3s 离线安装
 
-在 **安装 → K3s** 选择版本、架构（默认 ARM64）及可选的 Helm 4 版本（默认不安装），按角色或自定义名称分组填写 IP 段，预览从 001 开始的节点编号，并配置 VIP、网段、组件和快照策略。默认部署 3 台可调度的 Server 和 1 台 Agent，使用内置 etcd 和 containerd。支持浏览器下载或复制命令在联网 Linux 终端下载。每次下载都会在下载端生成独立令牌，**同一集群只下载一次**，将同一份 TAR 安全分发至各节点。
+在 **安装 → K3s** 选择版本、架构（默认 ARM64）及可选的 Helm 4 版本（默认不安装），直接编辑预填的 `nodes.conf`，按行填写名称、IP 段和角色，预览展开后的节点，并配置 VIP、网段、组件和快照策略。默认部署 3 台可调度的 Server 和 1 台 Agent，使用内置 etcd 和 containerd。支持浏览器下载或复制命令在联网 Linux 终端下载。每次下载都会在下载端生成独立令牌，**同一集群只下载一次**，将同一份 TAR 安全分发至各节点。
 
 解压进入 `k3s-offline/`，检查 `cluster.conf` 和 `nodes.conf`。依次在首台 Server、其余 Server 和 Agent 执行 `sudo bash install.sh`。安装成功后可选择将 Linux 主机名同步为节点名，或稍后运行 `sudo bash scripts/set-hostname.sh`。运行 `bash package.sh` 在内网创建、复制、校验和打包多套集群配置。扩容时保留原令牌，追加节点后重打包。卸载前备份节点数据，执行 `sudo bash uninstall.sh --dry-run` 预览。系统依赖、离线新建集群、证书验证及卸载见[包内说明](src/client/features/install/k3s/offline/README.md)。
 

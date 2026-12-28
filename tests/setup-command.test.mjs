@@ -106,7 +106,7 @@ test('setup command only adds the current site and preserves existing mirrors in
     const config = join(dir, 'daemon.json');
     const origin = 'https://mirror.example';
     const existing = ['https://existing.example', 'https://docker.1ms.run'];
-    writeFileSync(config, JSON.stringify({ debug: true, 'registry-mirrors': [origin, ...existing, origin] }));
+    writeFileSync(config, JSON.stringify({ debug: true, 'registry-mirrors': existing }));
     writeFileSync(join(dir, 'systemctl'), '#!/bin/sh\nexit 0\n');
     chmodSync(join(dir, 'systemctl'), 0o755);
     const result = spawnSync('/bin/sh', ['-c', createSetupCommand(origin, config)], {
@@ -149,6 +149,7 @@ test('unchanged and malformed configurations preserve the backup and skip restar
   writeFileSync(config + '.bak', 'previous');
   for (const [input, status] of [
     [JSON.stringify({ 'registry-mirrors': [origin] }), 0],
+    [JSON.stringify({ 'registry-mirrors': [origin + '/', 'https://second.example'] }), 0],
     ['', 1], ['{}\n{}', 1], ['null', 1], ['[]', 1],
     ['{"registry-mirrors":{}}', 1], ['{"registry-mirrors":[false]}', 1]
   ]) {
@@ -222,4 +223,23 @@ test('restore rejects malformed backups and neither command follows a backup sym
   reject(restore);
   reject(createSetupCommand('https://mirror.example', config));
   assert.equal(readFileSync(target, 'utf8'), '{"debug":true}');
+});
+
+test('a failed backup copy cannot apply the candidate or restart Docker', t => {
+  if (spawnSync('jq', ['--version']).status !== 0) return t.skip('jq is not installed');
+  const dir = mkdtempSync(join(tmpdir(), 'dockerboost-copy-failure-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const config = join(dir, 'daemon.json');
+  writeFileSync(config, '{}');
+  writeFileSync(config + '.bak', 'preserve');
+  writeFileSync(join(dir, 'cp'), '#!/bin/sh\ncase "$3" in */backup) exit 1;; esac\nexec /bin/cp "$@"\n', { mode: 0o755 });
+  writeFileSync(join(dir, 'systemctl'), '#!/bin/sh\ntouch restarted\n', { mode: 0o755 });
+  const result = spawnSync('/bin/sh', ['-c', createSetupCommand('https://mirror.example', config)], {
+    cwd: dir, env: { ...process.env, PATH: dir + ':' + process.env.PATH }
+  });
+  assert.equal(result.status, 1);
+  assert.equal(readFileSync(config, 'utf8'), '{}');
+  assert.equal(readFileSync(config + '.bak', 'utf8'), 'preserve');
+  assert.equal(existsSync(config + '.tmp'), false);
+  assert.equal(existsSync(join(dir, 'restarted')), false);
 });

@@ -1,6 +1,7 @@
 import { downloadArchive } from '../../common/browser-download-task.js';
 import { downloadResumableToOpfs, runConcurrentPool } from '../../common/resumable-transfer.js';
-import { Sha256 } from '../../common/sha256.js';
+import { sha256 as sha256Hash } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { createTarFile } from '../../common/tar-writer.js';
 
 const ASSET_CONCURRENCY = 3;
@@ -82,7 +83,7 @@ export function downloadBundle(options) {
     let sums = '';
     for (const [name, data, sha256] of entries) {
       if (editable.includes(name)) continue;
-      const hash = sha256 ?? new Sha256().update(data).hex();
+      const hash = sha256 ?? bytesToHex(sha256Hash(data));
       sums += `${hash}  ${name}\n`;
     }
     entries.push(['SHA256SUMS', encoder.encode(sums)]);

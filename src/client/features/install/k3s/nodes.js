@@ -20,11 +20,11 @@ export function network(value) {
 }
 
 // Keep the same compact inventory syntax and expansion order as offline/scripts/nodes.sh.
-export function expandNodes(source, networks = [], { partial = false } = {}) {
+export function expandNodes(source, networks = []) {
   const names = new Set(), ips = new Set(), rows = [];
   let servers = 0, init = 0, line = 0;
   const issue = error => ({ error, line });
-  for (const raw of source.trim().split(/\r?\n/)) {
+  for (const raw of source.split(/\r?\n/)) {
     line++;
     if (!raw.trim() || raw.trimStart().startsWith('#')) continue;
     const [pattern, list, role, extra] = raw.split('|');
@@ -53,16 +53,6 @@ export function expandNodes(source, networks = [], { partial = false } = {}) {
       }
     }
   }
-  if (!partial && init !== 1) return issue('init');
+  if (init !== 1) return issue('init');
   return { rows, servers, agents: rows.length - servers };
-}
-
-export function nextSerial(rows, group) {
-  const prefix = 'k3s-' + group + '-';
-  let highest = 0;
-  for (const { name } of rows) {
-    const tail = name.slice(prefix.length);
-    if (name.startsWith(prefix) && /^\d{1,9}$/.test(tail)) highest = Math.max(highest, Number(tail));
-  }
-  return String(highest + 1).padStart(3, '0');
 }

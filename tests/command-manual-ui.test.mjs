@@ -32,7 +32,7 @@ test('manual waits for activation, shows failures and retries with the current s
   const instance = feature.init({ panel, messages: () => feature.messages['zh-CN'] });
   instance.setLanguage();
   assert.equal(calls, 0);
-  await instance.onActivate();
+  await Promise.all([instance.onActivate(), instance.onActivate()]);
   assert.equal(calls, 1);
   assert.match(panel.querySelector('[data-manual-count]').textContent, /加载失败/);
   panel.querySelector('#manual-search').value = 'logs';

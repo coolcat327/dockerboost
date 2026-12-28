@@ -1,3 +1,4 @@
+import { k3sFiles } from '../toolkit-files.js';
 import { validK3sRelease, validHelmRelease } from '../../../../common/install-versions.js';
 import { fillVersions, loadCatalog, loadToolkit } from '../resources.js';
 import { buildVersion, staticAssetUrl } from '../../../common/download-cache-policy.js';
@@ -6,13 +7,16 @@ import { createDownloadProgress } from '../../../common/download-progress.js';
 import { downloadBundle } from '../download.js';
 import { bundlePlan, terminalConfiguration, createPlan, templateDefaults } from './bundle.js';
 import { expandNodes, ipv4, network } from './nodes.js';
-import { bindGroups } from './groups.js';
 import { shareInstallConfig } from '../share.js';
 import { messages } from '../messages.js';
 import { packageTree } from '../package-tree.js';
 
 const labels = {
-  base: ['基础配置', 'Basic settings'], inventory: ['节点分组', 'Node groups'],
+  base: ['基础配置', 'Basic settings'], inventory: ['节点清单', 'Node inventory'],
+  help: ['每行填写 名称|IPv4|角色。用 {001} 为地址段连续编号，多个地址用逗号分隔。server-init 只填一个地址。',
+    'Use name|IPv4|role per line. Use {001} to number ranges and commas to separate IPs. Give server-init one address.'],
+  preview: ['展开预览', 'Expanded nodes'], total: ['节点总数', 'Total nodes'],
+  even: ['高可用建议至少 3 台 Server，数量为奇数。', 'For HA use an odd number of servers, at least 3.'],
   cluster: ['集群配置', 'Cluster settings'],
   arch: ['CPU 架构', 'CPU architecture'], release: ['K3s 版本', 'K3s release'],
   helm: ['Helm 4 版本', 'Helm 4 release'], noHelm: ['不安装', 'Do not install'],
@@ -85,17 +89,12 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     <fieldset class="k3s-settings">
       <div class="k3s-nodes">
         <h3 data-label="inventory"></h3>
-        <p data-group-label="help"></p>
-        <div class="k3s-group-list"></div>
-        <div class="k3s-group-footer">
-          <button type="button" class="generate-button button-secondary" data-group-label="add" data-add-group></button>
-          <p id="k3s-node-status" role="status" data-node-summary></p>
-        </div>
-        <p data-group-label="raw" hidden></p>
+        <p id="k3s-node-help" data-label="help"></p>
+        <p id="k3s-node-status" role="status"></p>
         <div class="k3s-inventory">
           <div><label for="k3s-nodes" data-label="nodes"></label>
-            <textarea id="k3s-nodes" name="nodes" rows="6" required spellcheck="false" wrap="off" aria-describedby="k3s-node-status"></textarea></div>
-          <div><label for="k3s-expanded" data-group-label="preview"></label>
+            <textarea id="k3s-nodes" name="nodes" rows="6" required spellcheck="false" wrap="off" autocorrect="off" autocapitalize="none" aria-describedby="k3s-node-help k3s-node-status"></textarea></div>
+          <div><label for="k3s-expanded" data-label="preview"></label>
             <textarea id="k3s-expanded" data-node-preview rows="6" readonly wrap="off"></textarea></div>
         </div>
       </div>
@@ -133,15 +132,14 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     row: $('.transfer-status'), status: $('.transfer-status [role=status]'), detail: $('.transfer-detail'), metrics: $('.transfer-metrics'),
     track: $('.transfer-track'), fill: $('progress'), icon: $('img')
   });
-  const groups = bindGroups($('.k3s-nodes'), fields.nodes);
-  const { templates, files } = __K3S_EDITOR__;
+  const summary = $('#k3s-node-status');
+  const { templates } = __K3S_EDITOR__;
   for (const [key, value] of Object.entries(templateDefaults(templates))) fields[key].value = value;
   if (shared) for (const [key, value] of Object.entries(shared)) {
     if (key !== 'release' && key !== 'helm') fields[key].value = value;
   }
-  groups.readSource();
-  let controller, state = 'loading', text, selectedRelease = shared?.release, sharing = false, english = false;
-  let helmState = 'helmLoading', selectedHelm = shared?.helm || 'none';
+  let controller, state = '', text, selectedRelease = shared?.release, sharing = false, english = false;
+  let helmState = '', selectedHelm = shared?.helm || 'none';
   const shareMessages = () => messages[english ? 'en' : 'zh-CN'];
 
   // Expanding a large inventory is independent of version and component changes.
@@ -152,7 +150,14 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     const pod = network(options.pod), service = network(options.service);
     if (!lastInventory || lastInventory.nodes !== options.nodes || lastInventory.pod !== options.pod ||
         lastInventory.service !== options.service || lastInventory.text !== text) {
-      groups.render(expandNodes(options.nodes, [pod, service]), text);
+      const { error, line, rows, servers, agents } = expandNodes(options.nodes, [pod, service]);
+      const location = english ? `Line ${line}` : `第 ${line} 行`;
+      const message = error ? location + ' · ' + text[error] : '';
+      fields.nodes.setCustomValidity(message);
+      summary.classList.toggle('has-error', !!error);
+      summary.textContent = message || `${text.total} ${rows.length} · Server ${servers} · Agent ${agents}` +
+        (servers < 3 || servers % 2 === 0 ? ' · ' + text.even : '');
+      $('[data-node-preview]').value = error ? '' : rows.map(({ name, ip, role }) => `${name} | ${ip} | ${role}`).join('\n');
       lastInventory = { nodes: options.nodes, pod: options.pod, service: options.service, text };
     }
     fields.pod.setCustomValidity(pod && pod.end - pod.start >= 255 ? '' : text.cidr);
@@ -166,7 +171,7 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     const packagePreview = $('[aria-labelledby=k3s-package]');
     packagePreview.classList.toggle('has-directory-tree', !!plan);
     packagePreview.textContent = plan
-      ? packageTree(plan.folder, [...plan.editable, ...files, 'release/VERSION',
+      ? packageTree(plan.folder, [...plan.editable, ...k3sFiles, 'release/VERSION',
           ...(validHelmRelease(options.helm) ? ['release/HELM_VERSION'] : []), 'dist-info.txt',
           ...plan.assets.map(([, name]) => name), 'SHA256SUMS']) : text[state || helmState];
     const commandReady = plan && !controller && form.checkValidity();
@@ -200,7 +205,6 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     selectedRelease = fields.release.value || selectedRelease;
     fields.release.replaceChildren(new Option('', ''));
     state = 'loading';
-    render();
     try {
       const { versions } = await loadCatalog('k3s/catalog');
       if (!Array.isArray(versions) || !versions.length || !versions.every(validK3sRelease)) throw new Error('Invalid K3s versions');
@@ -212,14 +216,12 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     render();
   }
   async function loadHelm() {
-    const helmLabel = value => value === 'none' ? text.noHelm : value;
-    fillVersions(fields.helm, ['none'], selectedHelm, helmLabel);
+    fillVersions(fields.helm, ['none'], selectedHelm);
     helmState = 'helmLoading';
-    render();
     try {
       const { versions } = await loadCatalog('k3s/helm/catalog');
       if (!Array.isArray(versions) || !versions.length || !versions.every(validHelmRelease)) throw new Error('Invalid Helm versions');
-      const missing = fillVersions(fields.helm, ['none', ...versions], selectedHelm, helmLabel);
+      const missing = fillVersions(fields.helm, ['none', ...versions], selectedHelm);
       helmState = missing ? 'helmUnavailable' : '';
     } catch { helmState = 'helmError'; }
     render();
@@ -231,12 +233,14 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     if (helmState === 'helmUnavailable' && fields.helm.value) helmState = '';
     render();
   });
-  retry.addEventListener('click', () => {
+  function loadVersions(first = false) {
     const pending = [];
-    if (state === 'error') pending.push(load());
-    if (helmState === 'helmError') pending.push(loadHelm());
+    if (first || state === 'error') pending.push(load());
+    if (first || helmState === 'helmError') pending.push(loadHelm());
+    render();
     return Promise.all(pending);
-  });
+  }
+  retry.addEventListener('click', () => loadVersions());
   share.addEventListener('click', () => {
     if (controller || sharing) return;
     const options = render();
@@ -273,13 +277,8 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     text = Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[Number(en)]]));
     panel.querySelectorAll('[data-label]').forEach(node => { node.textContent = text[node.dataset.label]; });
     fields.endpoint.placeholder = text.endpointHint;
-    groups.setLanguage(en);
     progress.setLanguage(en ? 'en' : 'zh-CN');
-    if (first) {
-      fields.helm.replaceChildren(new Option(text.noHelm, 'none'));
-      void load();
-      void loadHelm();
-    }
+    if (first) void loadVersions(true);
     else render();
   } };
 }

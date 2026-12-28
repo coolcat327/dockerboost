@@ -34,24 +34,15 @@ export function restoreInstallShare(hash) {
   if (!hash.startsWith(installSharePrefix) || hash.length > maxFragmentLength) return null;
   const params = new URLSearchParams(hash.slice(installSharePrefix.length));
   const mode = params.get('mode');
-  if (params.get('v') !== '1' || !Object.hasOwn(fields, mode)
-    || [...params.keys()].some(key => !['mode', 'v', ...fields[mode]].includes(key) || params.getAll(key).length !== 1)) return null;
+  if (params.get('v') !== '1' || !Object.hasOwn(fields, mode) || params.size !== fields[mode].length + 2) return null;
   const options = Object.fromEntries(fields[mode].map(key => [key, params.get(key)]));
-  if (mode === 'docker' && options.driver === null) options.driver = dockerDefaults.driver;
-  if (mode === 'docker' && options.compose === null) options.compose = '';
-  if (mode === 'k3s' && options.helm === null) options.helm = 'none';
-  if (Object.values(options).some(value => value === null) || !validOptions(mode, options)) return null;
+  if (Object.values(options).includes(null) || !validOptions(mode, options)) return null;
   return { mode, options };
 }
 
 export function encodeInstallShare(mode, options) {
   const params = new URLSearchParams({ v: '1', mode });
-  for (const key of fields[mode]) {
-    const value = mode === 'k3s' && key === 'helm' ? options[key] ?? 'none'
-      : mode === 'docker' && key === 'compose' ? options[key] ?? ''
-      : options[key];
-    params.set(key, value);
-  }
+  for (const key of fields[mode]) params.set(key, options[key]);
   const hash = installSharePrefix + params;
   if (hash.length > maxFragmentLength) throw new Error('SHARE_TOO_LARGE');
   if (!restoreInstallShare(hash)) throw new Error('SHARE_INVALID');

@@ -71,3 +71,10 @@ test('a compressed share reports missing decompression support explicitly', asyn
   t.after(() => { globalThis.DecompressionStream = previous; });
   await assert.rejects(restoreQueueShare('#download-batch?v=1&gzip=AAAA'), /SHARE_UNSUPPORTED/);
 });
+
+test('compressed queues reject duplicate payloads and malformed UTF-8', async () => {
+  const gzip = gzipSync(Buffer.from([0xff])).toString('base64url');
+  const link = '#download-batch?v=1&gzip=' + gzip;
+  await assert.rejects(restoreQueueShare(link + '&gzip=' + gzip), /SHARE_INVALID/);
+  await assert.rejects(restoreQueueShare(link), TypeError);
+});

@@ -24,25 +24,20 @@ function base64url(bytes) {
   return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 }
 
-async function readPayload(stream) {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  const chunks = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxPayloadBytes) throw new Error('SHARE_TOO_LARGE');
-      chunks.push(decoder.decode(value, { stream: true }));
+async function decompress(value) {
+  if (typeof DecompressionStream === 'undefined') throw new Error('SHARE_UNSUPPORTED');
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('SHARE_INVALID');
+  const bytes = Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')), ch => ch.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  let remaining = maxPayloadBytes;
+  const bounded = stream.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      remaining -= chunk.byteLength;
+      if (remaining < 0) throw new Error('SHARE_TOO_LARGE');
+      controller.enqueue(chunk);
     }
-    chunks.push(decoder.decode());
-    return chunks.join('');
-  } catch (error) {
-    await reader.cancel().catch(() => {});
-    throw error;
-  } finally { reader.releaseLock(); }
+  }));
+  return new TextDecoder('utf-8', { fatal: true }).decode(await new Response(bounded).arrayBuffer());
 }
 
 export async function encodeQueueShare(entries) {
@@ -64,19 +59,8 @@ export async function restoreQueueShare(hash) {
   if (!hash.startsWith(queueSharePrefix)) return null;
   if (hash.length > maxFragmentLength) throw new Error('SHARE_TOO_LARGE');
   const params = new URLSearchParams(hash.slice(queueSharePrefix.length));
-  if (params.getAll('v').length !== 1 || params.get('v') !== '1'
-    || params.has('queue') === params.has('gzip') || params.getAll('queue').length > 1 || params.getAll('gzip').length > 1) throw new Error('SHARE_INVALID');
-  let json;
-  if (params.has('queue')) {
-    json = params.get('queue');
-    if (new TextEncoder().encode(json).byteLength > maxPayloadBytes) throw new Error('SHARE_TOO_LARGE');
-  } else {
-    if (typeof DecompressionStream === 'undefined') throw new Error('SHARE_UNSUPPORTED');
-    const value = params.get('gzip');
-    if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error('SHARE_INVALID');
-    const padded = value.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - value.length % 4) % 4);
-    const compressed = Uint8Array.from(atob(padded), char => char.charCodeAt(0));
-    json = await readPayload(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')));
-  }
+  const payloads = [...params.keys()].filter(key => key === 'queue' || key === 'gzip');
+  if (params.getAll('v').length !== 1 || params.get('v') !== '1' || payloads.length !== 1) throw new Error('SHARE_INVALID');
+  const json = params.get('queue') ?? await decompress(params.get('gzip'));
   return validateQueue(JSON.parse(json)).map(([image, platform]) => ({ image, platform }));
 }

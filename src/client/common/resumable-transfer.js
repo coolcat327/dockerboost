@@ -1,6 +1,7 @@
 import { waitForRetry } from './download-retry.js';
 import { writeOpfsFile } from './opfs-file-writer.js';
-import { Sha256 } from './sha256.js';
+import { sha256 as sha256Hash } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 
 const DEFAULT_TRANSFER_RETRY_DELAYS = [1000, 2000, 4000, 8000, 8000];
 const DEFAULT_TRANSFER_IDLE_TIMEOUT_MS = 30000;
@@ -95,7 +96,7 @@ export async function downloadResumableToOpfs({
   maxResumeSegments = DEFAULT_MAX_RESUME_SEGMENTS,
   signal, onProgress, onRetryingChange, onResumed, onNonOkResponse, errorLabel = '下载文件失败'
 }) {
-  let offset = 0, total = expectedSize, hash = new Sha256(), sha256;
+  let offset = 0, total = expectedSize, hash = sha256Hash.create(), sha256;
   let etag, encoded;
   let resumed = false, failures = 0, segments = 0, highWater = 0;
 
@@ -104,7 +105,7 @@ export async function downloadResumableToOpfs({
       if (offset) await writable.truncate(0).catch(stopTransfer);
       offset = 0;
       total = expectedSize;
-      hash = new Sha256();
+      hash = sha256Hash.create();
       onProgress?.(offset, total);
     }
 
@@ -149,7 +150,7 @@ export async function downloadResumableToOpfs({
         onProgress?.(offset, total);
       });
       if (total !== null && offset !== total) throw new Error('文件下载不完整，请重试。');
-      sha256 = hash.hex();
+      sha256 = bytesToHex(hash.digest());
       if (expectedSha256 && sha256 !== expectedSha256) {
         await restart();
         throw new Error(`${label} digest 校验失败，请重试。`);
