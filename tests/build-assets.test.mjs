@@ -20,9 +20,7 @@ test('built page image references resolve to emitted assets, including both down
   for (const id of ['setup', 'pull', 'download', 'convert', 'manual']) {
     assert.match(html, new RegExp(`data-panel="${id}"[^>]* hidden`), 'inactive tools are hidden before JavaScript starts');
   }
-  const font = html.match(/as="font"[^>]*href="([^"]+)"[^>]*crossorigin/)?.[1];
-  assert.ok(font?.endsWith('.woff2'), 'preload only the critical compressed font');
-  await assert.doesNotReject(access(new URL(`dist${font}`, root)));
+  assert.doesNotMatch(html, /as="font"/);
 
   for (const url of Object.values(config.site.links)) assert.ok(html.includes(url), `Missing page link: ${url}`);
   assert.ok(html.includes(`class="footer-author">${config.site.author}`));
@@ -33,10 +31,9 @@ test('built page image references resolve to emitted assets, including both down
   for (const source of sources) {
     await assert.doesNotReject(access(new URL(`dist${source}`, root)), `Missing image asset: ${source}`);
   }
-  const githubUse = html.match(/<use href="([^"#]+)#github-mark"/)?.[1];
-  assert.match(githubUse || '', /^\/assets\/[^/]+\/github-icon\.svg$/);
-  const githubSvg = await readFile(new URL(`dist${githubUse}`, root), 'utf8');
-  assert.match(githubSvg, /id="github-mark"/);
+  assert.match(html, /<path id="github-mark"/);
+  assert.doesNotMatch(html, /github-icon\.svg/);
+  for (const [tag] of html.matchAll(/<img[^>]+docker-icon\.svg[^>]*>/g)) assert.match(tag, /loading="lazy"/);
   const favicon = html.match(/<link\b[^>]*rel="icon"[^>]*href="([^"]+)"/)?.[1];
   assert.ok(favicon, 'the page favicon must reference an emitted image');
   await assert.doesNotReject(access(new URL(`dist${favicon}`, root)));
@@ -61,10 +58,8 @@ test('versioned resources use the intended cache rules', async () => {
     assert.equal(await readFile(new URL(`dist/assets/${version}/download-${kind}.sh`, root), 'utf8'),
       await readFile(new URL(`src/client/features/install/${kind}/download.sh`, root), 'utf8'));
   }
-  await assert.rejects(access(new URL('dist/fonts', root)), { code: 'ENOENT' });
-  const sourceFonts = await readdir(new URL('public/fonts/', root));
-  const publishedFonts = await readdir(new URL(`dist/assets/${version}/fonts/`, root));
-  assert.deepEqual(publishedFonts.sort(), sourceFonts.sort());
+  assert.doesNotMatch(await readFile(new URL(`dist/assets/${version}/app.css`, root), 'utf8'), /@font-face/);
+  assert.ok(!(await readdir(new URL('dist/', root), { recursive: true })).some(path => /\.woff2?$/.test(path)));
   await assert.rejects(access(new URL(`dist/assets/${version}/_headers`, root)));
   const headers = await readFile(new URL('dist/_headers', root), 'utf8');
   assert.match(headers, /\/assets\/\*\n\s+Cache-Control: public, max-age=31536000, immutable/);
@@ -102,7 +97,7 @@ test('page groups tool interfaces within the request budget and defers the conve
   assert.doesNotMatch(app, /\/install-|\/download-/, 'tool registrations must stay out of the hero entry');
   const appUrl = new URL(`dist${appPath}`, root);
   const tools = await readFile(new URL(appImport, appUrl), 'utf8');
-  const imports = [...tools.matchAll(/import\("(\.\/[^"]+)"\)/g)].map(match => match[1]);
+  const imports = [...new Set([...tools.matchAll(/import\("(\.\/[^"]+)"\)/g)].map(match => match[1]))];
   assert.equal(imports.length, 1, 'tool interfaces must share one bundle with only the heavy engine deferred');
   assert.match(imports[0], /^\.\/chunks\/converter-[^/]+\.js$/);
   const chunks = await readdir(new URL('./chunks/', appUrl));
@@ -135,12 +130,16 @@ test('page groups tool interfaces within the request budget and defers the conve
   includeStatic(appUrl);
   includeStatic(toolsUrl);
   assert.ok(startup.size <= 4, `startup must stay within 4 JS requests, got ${startup.size}`);
+  const preloads = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)" fetchpriority="low"/g)]
+    .map(([, path]) => new URL('dist' + path, root).href);
+  assert.deepEqual(preloads.sort(), [...startup].filter(url => url !== appUrl.href).sort());
   assert.ok(!startup.has(converterUrl.href), 'engine must stay out of the complete startup dependency graph');
   assert.ok(graph.size <= 5, `page must stay within 5 JS files, got ${graph.size}`);
   const scripts = [...(await readdir(new URL('./', appUrl))).filter(name => name.endsWith('.js')), ...chunks.filter(name => name.endsWith('.js'))];
   assert.ok(scripts.length <= 6, 'all emitted JS, including the worker, must stay within 6 files');
   assert.equal(scripts.length, graph.size + 1, 'no orphan feature chunks should be emitted');
-  const { convert } = await import(converterUrl.href);
+  const { convert, parseCompose } = await import(converterUrl.href);
+  assert.equal(parseCompose('services: {app: {image: redis}}', 100).services.app.image, 'redis');
   assert.match(convert('docker run --name web -p 8080:80 nginx:alpine', 'run-to-compose').output, /image: nginx:alpine/);
   const worker = await readFile(new URL('./image-export-worker.js', appUrl), 'utf8');
   assert.doesNotMatch(worker, /\bimport\s*[{"']/);

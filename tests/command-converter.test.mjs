@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 import shell from 'shell-quote';
-import { convert, inputLimit } from '../src/client/features/convert/converter.js';
+import { convert, inputLimit } from '../src/client/common/compose/converter.js';
 
 const toCompose = command => convert(command, 'run-to-compose');
 const toRun = document => convert(document, 'compose-to-run');

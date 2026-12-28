@@ -1,5 +1,5 @@
 import { dockerFiles, k3sFiles } from '../src/client/features/install/toolkit-files.js';
-import options from '../src/client/features/convert/options.js';
+import options from '../src/client/common/compose/options.js';
 import { inputDirectories, inputFiles } from './build-inputs.mjs';
 import { config } from '../config.js';
 import { build } from 'esbuild';
@@ -100,9 +100,8 @@ const result = await build({
     'tools.bundle': 'src/client/app.js',
     app: 'src/client/styles/index.css',
   },
-  external: ['./fonts/*'],
   plugins: [{ name: 'compose-options', setup(builder) {
-    builder.onLoad({ filter: /features[\\/]convert[\\/]options\.js$/ }, () => ({ loader: 'json', contents: JSON.stringify(options) }));
+    builder.onLoad({ filter: /common[\\/]compose[\\/]options\.js$/ }, () => ({ loader: 'json', contents: JSON.stringify(options) }));
   } }],
   format: 'esm',
   // Split at loading stages (intro, tools, converter), not at every tool tab.
@@ -145,6 +144,11 @@ const includeStaticImports = (path) => {
 for (const [path, metadata] of pageScripts) {
   if (['src/client/bootstrap.js', 'src/client/app.js'].includes(metadata.entryPoint)) includeStaticImports(path);
 }
+for (const path of startupScripts) {
+  if (Object.keys(result.metafile.outputs[path].inputs).some(file => file.includes('/yaml/') || file.includes('/shell-quote/'))) {
+    throw new Error(`Compose dependencies must load on demand: ${path}`);
+  }
+}
 if (pageScripts.length > 5 || startupScripts.size > 4) {
   throw new Error(`Too many browser JS files: ${pageScripts.length} total, ${startupScripts.size} at startup. Consolidate loading stages or review the request budget.`);
 }
@@ -158,7 +162,7 @@ await build({
 });
 
 const iconPath = `/assets/${version}/docker-icon.svg`;
-const githubIconPath = `/assets/${version}/github-icon.svg`;
+const githubMark = (await readFile(resolve(publicDir, 'github-icon.svg'), 'utf8')).match(/<path id="github-mark"[^>]*\/>/)[0];
 const heroPath = `/assets/${version}${heroSource}`;
 
 const index = new URL('../dist/index.html', import.meta.url);
@@ -169,15 +173,20 @@ for (const [key, value] of Object.entries(config.site.links)) {
   pageConfig[key] = url.href;
 }
 const escapeHtml = (value) => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll("'", '&#39;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+// Fetch the tool graph in parallel without executing it before the intro releases.
+const toolPreloads = [...startupScripts]
+  .filter(path => result.metafile.outputs[path].entryPoint !== 'src/client/bootstrap.js')
+  .map(path => `<link rel="modulepreload" href="/${path.slice('dist/'.length)}" fetchpriority="low" />`)
+  .join('\n    ');
 const html = sourceHtml
+  .replace('<!-- TOOL_MODULES -->', toolPreloads)
   .replace(/__CONFIG_([A-Za-z][A-Za-z0-9]*)__/g, (_, key) => {
     if (!Object.hasOwn(pageConfig, key)) throw new Error(`Unknown page config: ${key}`);
     return escapeHtml(pageConfig[key]);
   })
-  .replaceAll('/fonts/', `/assets/${version}/fonts/`)
   .replaceAll('/app.css', outputFor('src/client/styles/index.css'))
   .replaceAll('/app.bundle.js', outputFor('src/client/bootstrap.js'))
   .replaceAll('/docker-icon.svg', iconPath)
-  .replaceAll('/github-icon.svg', githubIconPath)
+  .replace('<use href="/github-icon.svg#github-mark"/>', githubMark)
   .replaceAll(`"${heroSource}"`, `"${heroPath}"`);
 await writeFile(index, html);

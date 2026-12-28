@@ -2,8 +2,8 @@
 .workspace { padding: 12px 0 72px; }
 .toolbar-wrap { display:flex;min-width:0;margin-bottom:16px; }
 .tool-tabs { max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;position:relative;display:flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:14px;background:var(--inset); }
-.tool-tab { flex-shrink:0;position: relative; padding: 16px 24px; border: 0; border-radius:10px; background: transparent; color: var(--muted); font: 700 1rem Manrope, sans-serif; cursor: pointer; white-space: nowrap; }
-.tool-tab span { margin-right: 7px; color: var(--subtle); font: 0.75rem 'DM Mono', monospace; }
+.tool-tab { flex-shrink:0;position: relative; padding: 16px 24px; border: 0; border-radius:10px; background: transparent; color: var(--muted); font: 700 1rem sans-serif; cursor: pointer; white-space: nowrap; }
+.tool-tab span { margin-right: 7px; color: var(--subtle); font: 0.75rem monospace; }
 .tool-tab[aria-selected="true"] { color:var(--ink);background:var(--surface-2);box-shadow:inset 0 1px #ffffff0a,0 2px 6px #0003; }
 .tool-tabs:not(.has-indicator) .tool-tab[aria-selected="true"]::after { position: absolute; right: 20px; bottom: -1px; left: 20px; border-bottom:2px solid var(--cyan); content: ''; }
 .tool-tab[aria-selected="true"] span { color: var(--cyan); }
@@ -11,16 +11,16 @@
 .tool-stage { position:relative;isolation:isolate;container:workspace / inline-size;min-height: 342px; padding: clamp(24px, 3.5vw, 48px); }
 .tool-panel { width:100%; }
 .tool-panel[hidden]:not([hidden="until-found"]) { display:none; }
-.panel-kicker { color: var(--cyan); font: 500 0.75rem 'DM Mono', monospace; letter-spacing: .12em; }
+.panel-kicker { color: var(--cyan); font: 500 0.75rem monospace; letter-spacing: .12em; }
 .panel-copy h2 { margin: 14px 0 12px; font-size: clamp(1.625rem, 1.1rem + 1.4vw, 2.125rem); line-height: 1.4; letter-spacing: -.025em; overflow-wrap:anywhere;text-wrap:balance; }
-.panel-copy h2 code { color: var(--cyan); font: 600 .88em 'DM Mono', monospace; }
+.panel-copy h2 code { color: var(--cyan); font: 600 .88em monospace; }
 .panel-copy p { text-wrap:pretty;max-width: 80ch; margin: 0; color: var(--muted); font-size: 1rem; line-height: 1.85; }
-.panel-copy p code { color: var(--code); font-family: 'DM Mono', monospace; }
+.panel-copy p code { color: var(--code); font-family: monospace; }
 .command-block { width: 100%; overflow: hidden; margin-top: 24px; border: 1px solid var(--line); border-radius: 9px; background: var(--inset); }
-.command-meta { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 18px; border-bottom: 1px solid var(--line); color: var(--muted); font: 0.8125rem 'DM Mono', monospace; letter-spacing: .02em; }
-.copy-all { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 5px 10px; border: 1px solid var(--line);border-radius:7px; background:var(--surface-2); color: var(--cyan); font: 600 0.875rem Manrope, sans-serif; cursor: pointer; flex-shrink: 0; }
+.command-meta { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 18px; border-bottom: 1px solid var(--line); color: var(--muted); font: 0.8125rem monospace; letter-spacing: .02em; }
+.copy-all { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 5px 10px; border: 1px solid var(--line);border-radius:7px; background:var(--surface-2); color: var(--cyan); font: 600 0.875rem sans-serif; cursor: pointer; flex-shrink: 0; }
 .copy-all:hover:not(:disabled) { border-color:var(--focus-line);background:var(--accent-soft); }
-.command-block code { display: block; padding: 20px; color: var(--code); font: 0.875rem/1.85 'DM Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-block code { display: block; padding: 20px; color: var(--code); font: 0.875rem/1.85 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Size the controls against their panel, including split-window layouts. */
 .image-form, .download-image { display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-items:end;margin:28px 0 24px; }
@@ -29,7 +29,7 @@
 .image-label-detail { color:var(--subtle);font-size:0.75rem;font-weight:400; }
 .image-fields input, .source-fields select, .architecture-fields select {
   width:100%;min-width:0;min-height:3.375rem;border:1px solid var(--control-line);border-radius:10px;
-  background-color:var(--inset);color:var(--ink);font:500 1rem 'DM Mono',monospace;
+  background-color:var(--inset);color:var(--ink);font:500 1rem monospace;
   box-shadow:inset 0 2px 5px #0002;
   transition:border-color var(--motion-fast),box-shadow var(--motion-fast),background-color var(--motion-fast);
 }
@@ -45,7 +45,7 @@
   position:relative;isolation:isolate;overflow:hidden;
   display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:54px;min-width:0;padding:12px 20px;
   border:1px solid #ffffff26;border-radius:10px;background:linear-gradient(180deg,#126bb3,#1264b4);color:var(--ink);
-  box-shadow:inset 0 1px #ffffff26,0 4px 12px #0003;font:700 0.9375rem/1.4 Manrope,sans-serif;white-space:nowrap;cursor:pointer;
+  box-shadow:inset 0 1px #ffffff26,0 4px 12px #0003;font:700 0.9375rem/1.4 sans-serif;white-space:nowrap;cursor:pointer;
   transition:transform var(--motion-fast) var(--ease-out),background-color var(--motion-fast),border-color var(--motion-fast),box-shadow var(--motion-fast);
 }
 .generate-button:is(:disabled,[aria-disabled="true"]) { opacity:.45;cursor:not-allowed;box-shadow:none; }
@@ -164,7 +164,7 @@
 
 /* Related links share the same hierarchy across tool panels. */
 .resource-section { margin-top:30px; padding-top:24px; border-top:1px solid var(--line); }
-.resource-section h3 { margin:0 0 12px; color:var(--ink); font:700 1rem/1.5 Manrope,'PingFang SC','Microsoft YaHei',sans-serif; }
+.resource-section h3 { margin:0 0 12px; color:var(--ink); font:700 1rem/1.5 'PingFang SC','Microsoft YaHei',sans-serif; }
 .resource-links { display:flex; flex-wrap:wrap; gap:12px 24px; font-size:0.875rem; line-height:1.8; }
 .resource-links a { color:var(--cyan); text-decoration:none; overflow-wrap:anywhere; }
 .resource-links a:hover { text-decoration:underline; }

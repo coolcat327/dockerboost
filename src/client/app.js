@@ -137,7 +137,6 @@ if ('ResizeObserver' in window) {
   registrations.forEach(({ tab }) => observer.observe(tab));
 }
 window.addEventListener('resize', positionIndicator);
-document.fonts?.ready.then(positionIndicator);
 const copyTimers = new WeakMap();
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('.copy-all[data-copy]');

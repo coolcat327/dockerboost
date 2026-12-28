@@ -75,7 +75,9 @@ export function bindBatchCandidates({ batch, jobs, add, remove }) {
     addAll.disabled = allAdded;
   }
 
+  let revision = 0;
   function clear(error) {
+    revision++;
     rows = [];
     issues = error ? [error] : [];
     list.replaceChildren();
@@ -83,17 +85,19 @@ export function bindBatchCandidates({ batch, jobs, add, remove }) {
   }
   bindComposeInput({
     input, upload: batch.querySelector('input[type=file]'), onChange: clear, onError: clear,
-    onParse() {
+    async onParse() {
+      const current = ++revision;
       if (!input.value.trim()) return;
       try {
-        const result = parseBatchImages(input.value);
+        const result = await parseBatchImages(input.value);
+        if (current !== revision) return;
         issues = result.issues;
         rows = result.images.map(createRow);
         const fragment = document.createDocumentFragment();
         for (const row of rows) fragment.append(row.card);
         list.replaceChildren(fragment);
         render();
-      } catch (error) { clear(error); }
+      } catch (error) { if (current === revision) clear(error); }
     }
   });
   addAll.addEventListener('click', () => add(rows.map(row => row.entry)));

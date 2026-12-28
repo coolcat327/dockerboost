@@ -4,8 +4,8 @@
   margin:20px 0 24px;padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--inset);
 }
 .transfer-status[hidden], .transfer-status [hidden] { display:none; }
-.transfer-status > [role="status"] { margin:0;color:var(--cyan);font:600 0.875rem/1.7 Manrope,sans-serif;overflow-wrap:anywhere; }
-.transfer-detail, .transfer-metrics { min-width:0;margin:0;color:var(--muted);font:0.8125rem/1.8 'DM Mono',monospace;overflow-wrap:anywhere; }
+.transfer-status > [role="status"] { margin:0;color:var(--cyan);font:600 0.875rem/1.7 sans-serif;overflow-wrap:anywhere; }
+.transfer-detail, .transfer-metrics { min-width:0;margin:0;color:var(--muted);font:0.8125rem/1.8 monospace;overflow-wrap:anywhere; }
 .transfer-detail { color:var(--code); }
 .transfer-status:not([data-phase="error"]) .transfer-detail { max-width:min(100%,72ch);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .transfer-track { position:relative;min-width:0;height:28px;overflow:hidden;border:1px solid var(--control-line);border-radius:14px;background:var(--surface); }

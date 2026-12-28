@@ -55,5 +55,5 @@
     <circle cx="174" cy="184" r="2"/><circle cx="163" cy="177" r="1.3"/><circle cx="153" cy="189" r="1"/>
     <circle cx="346" cy="181" r="1.5"/><circle cx="356" cy="172" r="1"/>
   </g>
-  <text class="boost-wordmark" x="280" y="315" text-anchor="middle" font-family="Manrope,Arial,sans-serif" font-size="29" font-weight="800" letter-spacing="-1" fill="#e9faff">Docker<tspan dx="13" fill="#5dd9f5">Boost</tspan></text>
+  <text class="boost-wordmark" x="280" y="315" text-anchor="middle" font-family="Arial,sans-serif" font-size="29" font-weight="800" letter-spacing="-1" fill="#e9faff">Docker<tspan dx="13" fill="#5dd9f5">Boost</tspan></text>
 </svg>

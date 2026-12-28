@@ -1,10 +1,10 @@
 /* Match the shared workspace typography; command blocks retain their shared style. */
 .install-card { margin:30px 0 0; padding:0; }
 .install-card + .install-card { padding-top:24px; border-top:1px solid var(--line); }
-.install-card h3 { margin:0 0 12px; color:var(--ink); font:700 1rem/1.5 Manrope,'PingFang SC','Microsoft YaHei',sans-serif; }
+.install-card h3 { margin:0 0 12px; color:var(--ink); font:700 1rem/1.5 'PingFang SC','Microsoft YaHei',sans-serif; }
 .install-card > p { margin:0 0 16px; color:var(--muted); font-size:0.875rem; line-height:1.8; }
 .install-card > p:last-child { margin:16px 0 0; }
-.install-card > p code { color:var(--code); font-family:'DM Mono',monospace; }
+.install-card > p code { color:var(--code); font-family:monospace; }
 .install-card a { color:var(--cyan); text-decoration:none; }
 .install-card a:hover { text-decoration:underline; }
 .install-fields { display: grid; grid-template-columns: minmax(0, 1fr); align-items:end; gap:18px; margin:30px 0 24px; }
@@ -85,7 +85,7 @@
 [data-panel="install"] .k3s-inventory textarea {
   width:100%; min-width:0; height:9rem; min-height:9rem; overflow:auto; padding:12px 14px; resize:vertical;
   border:1px solid var(--control-line); border-radius:10px; background:var(--inset);
-  color:var(--ink); font:500 .875rem/1.7 'DM Mono',monospace;
+  color:var(--ink); font:500 .875rem/1.7 monospace;
 }
 [data-panel="install"] .k3s-inventory textarea:read-only { color:var(--muted); background:var(--surface); border-color:var(--line); }
 [data-panel="install"] .k3s-inventory textarea:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
@@ -101,7 +101,7 @@
 [data-panel="install"] .k3s-workflows > div + div { border-block-start:1px solid var(--line); }
 [data-panel="install"] .k3s-workflows h4 { margin:0 0 6px; color:var(--ink); font-size:.9375rem; line-height:1.5; }
 [data-panel="install"] .k3s-workflows p { margin:0; color:var(--muted); font-size:.875rem; line-height:1.7; overflow-wrap:break-word; text-wrap:pretty; }
-[data-panel="install"] .k3s-workflows code { color:var(--code); font-family:'DM Mono',monospace; overflow-wrap:anywhere; }
+[data-panel="install"] .k3s-workflows code { color:var(--code); font-family:monospace; overflow-wrap:anywhere; }
 
 @container workspace (max-width:30rem) {
   [data-panel="install"] .install-actions { gap:8px; }

@@ -85,7 +85,7 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     </div>
     <p id="k3s-download-note" class="k3s-download-note"><strong data-label="downloadNote"></strong> <span data-label="tokenNote"></span></p>
     <div class="install-progress-row transfer-status"><p role="status"></p><p class="transfer-detail" hidden></p>
-      <span class="transfer-metrics" hidden></span><div class="transfer-track" hidden><progress max="100" aria-label="K3s"></progress><img src="${staticAssetUrl('docker-icon.svg')}" width="30" height="22" alt=""></div></div>
+      <span class="transfer-metrics" hidden></span><div class="transfer-track" hidden><progress max="100" aria-label="K3s"></progress><img loading="lazy" src="${staticAssetUrl('docker-icon.svg')}" width="30" height="22" alt=""></div></div>
     <fieldset class="k3s-settings">
       <div class="k3s-nodes">
         <h3 data-label="inventory"></h3>

@@ -22,7 +22,7 @@ export const feature = {
       feedback = type === 'compositionstart' || isComposing || !source.value.trim() ? [] : ['working'];
       render();
       if (!feedback.length) return;
-      const engine = await import('./converter.js').catch(() => null);
+      const engine = await import('../../common/compose/converter.js').catch(() => null);
       if (current !== revision) return;
       try {
         if (!engine) throw new Error('load');

@@ -1,7 +1,7 @@
 /* Download styles. */
 
 :is([data-panel="download"],[data-panel="pull"]) .command-note { margin: 12px 0 0; color: var(--muted); font-size: 0.875rem; line-height: 1.8; }
-:is([data-panel="download"],[data-panel="pull"]) .command-note code { color: var(--code); font-family: 'DM Mono', monospace; }
+:is([data-panel="download"],[data-panel="pull"]) .command-note code { color: var(--code); font-family: monospace; }
 :is([data-panel="download"],[data-panel="pull"]) .lookup-result { margin-top:17px }
 :is([data-panel="download"],[data-panel="pull"]) .lookup-result .command-block { margin-top:0 }
 
@@ -30,12 +30,12 @@
   :is([data-panel="download"],[data-panel="pull"]) .compose-batch .batch-share-button { width:36px; padding:0; flex-shrink:0; justify-content:center }
   :is([data-panel="download"],[data-panel="pull"]) .batch-share-button > span { display:none }
 }
-:is([data-panel="download"],[data-panel="pull"]) .batch-step { font:0.75rem 'DM Mono',monospace; color:var(--cyan) }
+:is([data-panel="download"],[data-panel="pull"]) .batch-step { font:0.75rem monospace; color:var(--cyan) }
 :is([data-panel="download"],[data-panel="pull"]) .batch-hint,
 :is([data-panel="download"],[data-panel="pull"]) .batch-image-name small { color:var(--muted); font-size:0.75rem; line-height:1.7 }
 :is([data-panel="download"],[data-panel="pull"]) .batch-input-label { display:block; margin-bottom:10px; color:var(--muted); font-size:0.875rem }
-:is([data-panel="download"],[data-panel="pull"]) .compose-batch textarea { box-sizing:border-box; display:block; width:100%; height:var(--compose-content-height); min-height:0; resize:none; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; white-space:pre; overflow-wrap:normal; tab-size:2; padding:16px; background:var(--inset); color:var(--ink); border:1px solid var(--control-line); border-radius:10px; font:1rem/1.65 'DM Mono',monospace }
-:is([data-panel="download"],[data-panel="pull"]) .compose-batch input[type="file"] { min-width:0; max-width:100%; color:var(--muted); font:0.8125rem Manrope,sans-serif; flex:1 1 12.5rem }
+:is([data-panel="download"],[data-panel="pull"]) .compose-batch textarea { box-sizing:border-box; display:block; width:100%; height:var(--compose-content-height); min-height:0; resize:none; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; white-space:pre; overflow-wrap:normal; tab-size:2; padding:16px; background:var(--inset); color:var(--ink); border:1px solid var(--control-line); border-radius:10px; font:1rem/1.65 monospace }
+:is([data-panel="download"],[data-panel="pull"]) .compose-batch input[type="file"] { min-width:0; max-width:100%; color:var(--muted); font:0.8125rem sans-serif; flex:1 1 12.5rem }
 :is([data-panel="download"],[data-panel="pull"]) .compose-batch .generate-button { min-height:42px; padding:10px 16px; font-size:0.8125rem; white-space:normal }
 :is([data-panel="download"],[data-panel="pull"]) .compose-batch textarea:focus-visible { outline:2px solid var(--cyan); outline-offset:3px }
 :is([data-panel="download"],[data-panel="pull"]) .batch-empty { margin:0; padding:28px 16px; border:1px dashed var(--control-line); border-radius:10px; color:var(--muted); font-size:0.875rem; line-height:1.8; text-align:center }
@@ -48,8 +48,8 @@
 :is([data-panel="download"],[data-panel="pull"]) .batch-candidate .batch-image-name small { flex:0 1 auto; min-width:0; max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 :is([data-panel="download"],[data-panel="pull"]) .batch-candidate .batch-image-name small:empty { display:none }
 :is([data-panel="download"],[data-panel="pull"]) .batch-image-name { display:grid; gap:4px; flex:1; min-width:0; overflow-wrap:anywhere }
-:is([data-panel="download"],[data-panel="pull"]) .batch-image-name strong { font:500 0.875rem/1.6 'DM Mono',monospace }
-:is([data-panel="download"],[data-panel="pull"]) .batch-queue-count { display:inline-flex; align-items:center; justify-content:center; min-width:24px; padding:2px 6px; border-radius:6px; background:var(--accent-soft); color:var(--cyan); font:0.75rem/1.5 'DM Mono',monospace }
+:is([data-panel="download"],[data-panel="pull"]) .batch-image-name strong { font:500 0.875rem/1.6 monospace }
+:is([data-panel="download"],[data-panel="pull"]) .batch-queue-count { display:inline-flex; align-items:center; justify-content:center; min-width:24px; padding:2px 6px; border-radius:6px; background:var(--accent-soft); color:var(--cyan); font:0.75rem/1.5 monospace }
 :is([data-panel="download"],[data-panel="pull"]) .batch-image .transfer-status { margin:0; min-width:0 }
 :is([data-panel="download"],[data-panel="pull"]) .compose-batch summary { cursor:pointer; color:var(--muted); font-size:0.8125rem; line-height:1.7 }
 :is([data-panel="download"],[data-panel="pull"]) .batch-help { margin:0 }

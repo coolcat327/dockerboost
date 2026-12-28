@@ -1,12 +1,14 @@
-import { parse } from 'yaml';
 import { splitImageReference, validPlatform } from '../../common/image-syntax.js';
 
 export const maxInputBytes = 1024 * 1024;
 export const candidateKey = ({ image, platform = '' }) => JSON.stringify([image, platform]);
 export const inputError = (message, zh) => Object.assign(new Error(message), { zh });
 
-function composeImages(text) {
-  const value = parse(text, { merge: true, maxAliasCount: 100 });
+async function composeImages(text) {
+  const { parseCompose } = await import('./compose/converter.js').catch(() => {
+    throw inputError('Reload the page to retry loading the Compose parser.', 'Compose 解析器加载失败，请刷新重试。');
+  });
+  const value = parseCompose(text, 100);
   if (value && typeof value === 'object' && Object.hasOwn(value, 'include')) {
     throw inputError('include is not supported; use docker compose config first', 'include 请先用 docker compose config 展开');
   }
@@ -36,7 +38,7 @@ function composeImages(text) {
   return { images: [...images.values()], issues };
 }
 
-export function parseBatchImages(text) {
+export async function parseBatchImages(text) {
   if (text.length > maxInputBytes || new TextEncoder().encode(text).byteLength > maxInputBytes) {
     throw inputError('Input exceeds 1 MiB', '输入不能超过 1 MiB');
   }

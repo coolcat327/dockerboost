@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const { outputFiles } = await build({ entryPoints: ['src/client/features/convert/index.js'], bundle: true, write: false, format: 'esm', plugins: [{ name: 'converter-fixture', setup(builder) {
-  builder.onResolve({ filter: /^\.\/converter\.js$/ }, () => ({ path: 'converter', namespace: 'fixture' }));
+  builder.onResolve({ filter: /\/compose\/converter\.js$/ }, () => ({ path: 'converter', namespace: 'fixture' }));
   builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: 'export const convert = (...args) => globalThis.convertTest(...args);' }));
 } }] });
 

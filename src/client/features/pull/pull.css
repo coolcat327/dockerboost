@@ -3,7 +3,7 @@
 [data-panel="pull"] .pull-queue-row { display:grid; grid-template-columns:minmax(0,1fr) 12.5rem; align-items:center; gap:12px; min-width:0; padding:14px 16px; border-bottom:1px solid var(--line) }
 [data-panel="pull"] .pull-queue-row:last-child { border-bottom:0 }
 [data-panel="pull"] .pull-queue-name { min-width:0; grid-column:1 / -1 }
-[data-panel="pull"] .pull-queue-name strong { font:500 0.875rem/1.6 'DM Mono',monospace }
+[data-panel="pull"] .pull-queue-name strong { font:500 0.875rem/1.6 monospace }
 [data-panel="pull"] .pull-queue-error { display:block; color:var(--error); font-size:0.8125rem; line-height:1.6; overflow-wrap:anywhere }
 [data-panel="pull"] .pull-queue-error:empty { display:none }
 [data-panel="pull"] .pull-queue-row .architecture-fields { grid-column:1; grid-row:2 }
