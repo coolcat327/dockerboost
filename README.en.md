@@ -21,7 +21,7 @@ DockerBoost is a Docker toolkit for Cloudflare Workers and EdgeOne Pages. Genera
 | Tab | What it does |
 | --- | --- |
 | Install | Install Docker online or download an offline bundle for Docker + Compose or K3s with node settings |
-| Setup | Copy mirror JSON or expand the Linux setup and restore commands, which try to roll back a failed restart |
+| Setup | Copy Linux setup and restore commands with rollback on restart failure, or merge the mirror JSON manually |
 | Pull | Generate pull and tag commands by platform, including for image lists and Compose files |
 | Download | Download image TARs in the browser or terminal. Both support batches, and the browser has stop and retry controls |
 | Convert | Convert common `docker run` and Compose settings locally. Ports and volumes require short syntax. Unknown run flags stop conversion. |

@@ -65,13 +65,16 @@
     </div>
   </div>
 </div></section>
-<section class="tool-panel" data-panel="setup" id="panel-setup" aria-labelledby="tab-setup" role="tabpanel" hidden><div class="panel-copy"><span class="panel-kicker">DAEMON CONFIGURATION</span><h2>配置镜像加速</h2><p>将本站地址追加到 daemon.json 的 registry-mirrors 列表，保留其他配置并重启 Docker。</p></div>
-  <div class="command-block"><div class="command-meta"><span id="mirror-label">daemon.json</span><button type="button" class="copy-all" id="copy-mirror" aria-labelledby="copy-mirror mirror-label" data-copy="manual-mirror">复制全部</button></div><code id="manual-mirror"></code></div>
-  <details><summary data-setup="linux">Linux 自动写入与恢复</summary>
-    <div class="panel-copy"><p data-setup="note"></p></div>
-    <div class="command-block"><div class="command-meta"><span data-setup="apply" id="command-label-3">备份并写入</span><button type="button" class="copy-all" id="copy-button-3" aria-labelledby="copy-button-3 command-label-3" data-copy="setup-command">复制全部</button></div><code id="setup-command" tabindex="0" role="region" aria-labelledby="command-label-3"></code></div>
+<section class="tool-panel" data-panel="setup" id="panel-setup" aria-labelledby="tab-setup" role="tabpanel" hidden><div class="panel-copy"><span class="panel-kicker">DAEMON CONFIGURATION</span><h2>配置镜像加速</h2><p>在 Linux 上以 root 运行，需 jq、systemd 和已有的 /etc/docker/daemon.json。已配置时跳过写入，重启失败时尝试回滚。</p></div>
+  <div class="setup-grid">
+    <div class="command-block"><div class="command-meta"><span data-setup="apply" id="command-label-3">备份并写入配置</span><button type="button" class="copy-all" id="copy-button-3" aria-labelledby="copy-button-3 command-label-3" data-copy="setup-command">复制全部</button></div><code id="setup-command" tabindex="0" role="region" aria-labelledby="command-label-3"></code></div>
     <div class="command-block"><div class="command-meta"><span data-setup="restore" id="command-label-4">恢复备份</span><button type="button" class="copy-all" id="copy-button-4" aria-labelledby="copy-button-4 command-label-4" data-copy="restore-command">复制全部</button></div><code id="restore-command" tabindex="0" role="region" aria-labelledby="command-label-4"></code></div>
-  </details>
+  </div>
+  <div class="manual-fallback">
+    <p id="mirror-label" data-setup="manual">手动配置时，将下方的 registry-mirrors 合并到 daemon.json，保留其他配置并重启 Docker。Docker Desktop 用户可在 Docker Engine 设置中修改。</p>
+    <button type="button" class="copy-all" id="copy-mirror" aria-labelledby="copy-mirror mirror-label" data-copy="manual-mirror">复制全部</button>
+    <code id="manual-mirror"></code>
+  </div>
   <div class="resource-section"><h3 data-setup="resources">相关资源</h3><div class="resource-links"><a href="https://1ms.run/" target="_blank" rel="noopener noreferrer">毫秒镜像</a><a href="https://xuanyuan.cloud/" target="_blank" rel="noopener noreferrer">轩辕镜像</a></div></div></section>
 
           <section class="tool-panel" data-panel="pull" id="panel-pull" aria-labelledby="tab-pull" role="tabpanel" hidden><div class="panel-copy"><span class="panel-kicker">PULL COMMAND BUILDER</span><h2>生成镜像拉取命令</h2><p>自动选择最快可用镜像源，也可手动指定。分享链接会在打开时恢复镜像名、镜像源和目标架构。</p></div><form id="image-form" class="image-form"><div class="source-fields"><label for="pull-source">镜像源</label><select id="pull-source"><option value="auto">自动（最快可用）</option></select></div><div class="image-fields"><label for="image"><span>镜像名</span><span class="image-label-detail">（可粘贴 docker pull 命令解析）</span></label><input id="image" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="例如 nginx:latest 或 redis:7-alpine" /></div><div class="architecture-fields"><label for="pull-architecture">目标架构</label><select id="pull-architecture" disabled><option value="">正在读取镜像架构…</option></select></div><button id="pull-share" class="generate-button button-secondary share-button" data-action-button type="button">分享</button></form><div class="command-block"><div class="command-meta"><span id="command-label-5">拉取命令</span><button type="button" class="copy-all" id="copy-button-5" aria-labelledby="copy-button-5 command-label-5" data-copy="pull-all-command" disabled>复制全部</button></div><code id="pull-all-command"></code></div></section>

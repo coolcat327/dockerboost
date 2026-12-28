@@ -1,3 +1,11 @@
-[data-panel="setup"] details { margin-top:24px; }
-[data-panel="setup"] summary { cursor:pointer; color:var(--cyan); font-weight:700; }
-[data-panel="setup"] details code { max-height:300px; overflow:auto; white-space:pre; }
+.setup-grid { display:grid; grid-template-columns:minmax(0, 1fr); gap:16px; margin-top:27px; }
+.setup-grid .command-block { margin:0; }
+.setup-grid code { height:300px; overflow:auto; white-space:pre; }
+.manual-fallback { margin-top:24px; padding:16px; border-left:2px solid #2a9dce; background:var(--inset); }
+.manual-fallback p { margin:0 0 8px; color:var(--muted); font-size:0.875rem; line-height:1.8; }
+.manual-fallback .copy-all { float:right; }
+.manual-fallback code { display:block; color:var(--cyan); font:0.875rem/1.8 monospace; white-space:pre-wrap; }
+@container workspace (min-width:760px) {
+  .setup-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:24px; }
+  .manual-fallback { padding:18px 20px; }
+}
