@@ -38,9 +38,11 @@ Docker 接口的 `arch` 默认 `x86_64`，支持 `x86_64`、`aarch64`、`armhf`�
 | `ghcr.io/owner/image:tag` 等已配置地址 | 按域名和非默认端口匹配配置，固定使用对应源。该源返回 404 时不再探测其他源。API 显式指定冲突的 `source` 时返回 400 |
 | `other.example:5000/owner/image:tag` 等未配置地址 | 去掉地址前缀，按 `owner/image:tag` 在已配置的源中自动查找。不会请求输入的未知主机。后续检查和下载计划可通过 `source` 固定已经命中的源 |
 
-`docker.io` 遵循相同规则。默认配置没有该地址，因此 `docker.io/nginx:latest` 与 `nginx:latest` 按相同顺序自动查询。若显式配置了 `docker.io`，则只查询该源。带点或端口的首段及 `localhost` 识别为仓库地址，普通首段保留为命名空间。自动选源按配置顺序分批发起请求，选择首个成功响应，并取消其他请求。单段仓库跳过要求命名空间的源。客户端断开时仍会中止选中源的传输。
+`docker.io` 遵循相同规则。默认配置没有该地址，因此 `docker.io/nginx:latest` 与 `nginx:latest` 按相同顺序自动查询。若显式配置了 `docker.io`，则只查询该源。带点或端口的首段及 `localhost` 识别为仓库地址，普通首段保留为命名空间。自动查询清单时优先探测 `naming: docker-hub` 的源，原生仓库排在其后，同级保留配置顺序。等待 350 毫秒可启动下一批，当前批全部失败时立即继续。前 3 秒内若仍有 Docker Hub 请求未完成，暂存先返回的原生仓库结果。首选源全部失败或优先期结束时即可采用备用结果。自动选源等待响应头最多 6 秒，超时返回 504。`/v2/` 自动透传仍按配置顺序采用首个成功响应。单段仓库跳过要求命名空间的源。客户端断开时仍会中止选中源的传输。
 
 支持 `name@digest` 与 `name:tag@digest`，按摘要查询时仓库路径不含标签。查找同名镜像时保留命名空间、标签及摘要。终端下载计划使用原名称生成归档名与导入标签，`source` 和 `repository` 表示实际命中的源和上游仓库路径。
+
+`/api/platforms` 成功时通过 `X-DockerBoost-Source` 返回实际源 ID。存在 Docker Hub 候选源但自动选中了原生仓库时，另带 `X-DockerBoost-Fallback: 1`。响应使用 `Cache-Control: no-store`，页面自行控制架构查询结果的复用时间。
 
 单架构清单的配置读取失败时，`/api/platforms` 返回原始清单，让客户端按需重试配置读取；请求取消仍会终止上游读取。
 
@@ -69,7 +71,9 @@ GET 接口使用其他方法返回 405（`Allow: GET`），未知 `/api/*` 返�
 
 ## 镜像源配置
 
-默认镜像源集中在根目录 `config.js` 的 `imageSources`。部署时可通过 `IMAGE_SOURCES` 完整覆盖列表，支持 JSON 类型的数组或包含数组的 JSON 字符串；未设置时使用默认配置，空数组或无效值会报错。源地址中的非默认端口保留在 `/api/sources` 的 `host` 字段中。源 ID 必须唯一，长度 1–64，只允许小写字母、数字和连字符，不能以连字符开头。`auto` 保留给自动选源。每个源包含 `id`、非空 `label` 和 HTTPS `url`（仅源地址，不含凭据、子路径、查询或片段），并可设置 `naming`（`docker-hub` 或 `native`）、`requiresNamespace`（是否要求 `owner/image`）及 `example`（输入框示例）。这些规则由 `/api/sources` 提供给前端，Worker 也按 `naming` 解析仓库路径。未设置时，`mirror-gcr` 使用 Docker Hub 命名，其余源使用原生路径，`requiresNamespace` 默认为 `false`。默认包含 `mirror.gcr.io`、`ghcr.io`、`quay.io`、`registry.k8s.io`、`registry.gitlab.com`、`mcr.microsoft.com` 与 `public.ecr.aws`。新增镜像源只需更新默认配置或覆盖变量，无需改 Worker 路由或前端源 ID 列表。`UPSTREAM_REGISTRY` 已移除，避免与源列表产生两个默认上游。
+默认镜像源集中在根目录 `config.js` 的 `imageSources`。部署时可通过 `IMAGE_SOURCES` 完整覆盖列表，支持 JSON 类型的数组或包含数组的 JSON 字符串；未设置时使用默认配置，空数组或无效值会报错。源地址中的非默认端口保留在 `/api/sources` 的 `host` 字段中。源 ID 必须唯一，长度 1–64，只允许小写字母、数字和连字符，不能以连字符开头。`auto` 保留给自动选源。每个源包含 `id`、非空 `label` 和 HTTPS `url`（仅源地址，不含凭据、子路径、查询或片段），并可设置 `naming`（`docker-hub` 或 `native`）、`requiresNamespace`（是否要求 `owner/image`）及 `example`（输入框示例）。
+
+这些规则由 `/api/sources` 提供给前端，Worker 也按 `naming` 解析仓库路径。未设置时，`mirror-gcr` 使用 Docker Hub 命名，其余源使用原生路径，`requiresNamespace` 默认为 `false`。默认包含 `mirror.gcr.io`、`ghcr.io`、`quay.io`、`registry.k8s.io`、`registry.gitlab.com`、`mcr.microsoft.com` 与 `public.ecr.aws`。新增镜像源只需更新默认配置或覆盖变量，无需改 Worker 路由或前端源 ID 列表。`UPSTREAM_REGISTRY` 已移除，避免与源列表产生两个默认上游。
 
 配置值示例：
 

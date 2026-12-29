@@ -27,7 +27,7 @@ DockerBoost is a Docker toolkit for Cloudflare Workers and EdgeOne Pages. Genera
 | Convert | Convert common `docker run` and Compose settings locally. Ports and volumes require short syntax. Unknown run flags stop conversion. |
 | Manual | Find Docker and Compose examples by command name, option or task |
 
-Pull and Download share single-image selections. Choose a source manually or automatically for individual images. Batch queues choose sources automatically and support both bulk and per-image platform selection. Share Docker and K3s installation settings, individual image settings, or a download queue with a link. The browser creates the link locally and looks up image or release information when the link opens.
+Pull and Download share single-image selections. Choose a platform even when only one is available. Platforms specified in commands, Compose files, or shared links are prefilled. Choose a source manually or automatically for individual images. Batch queues choose sources automatically and support both bulk and per-image platform selection. Share Docker and K3s installation settings, individual image settings, or a download queue with a link. The browser creates the link locally and looks up image or release information when the link opens.
 
 ## Use cases
 
@@ -83,7 +83,7 @@ The clips simplify the interface. See the next section for the requirements that
 
 ### Image downloads and batch input
 
-- **Public images** Automatic source selection uses the first successful response. Availability depends on cached images, upstream authentication, rate limits, and network conditions.
+- **Public images** Automatic lookup prioritizes Docker Hub mirrors. After automatic lookup, the selector shows the registry hostname. Batch rows show the full image address. Only platforms from the selected source are listed. Check the source if a different registry supplies a matching name. Availability depends on cached images, upstream authentication, rate limits, and network conditions.
 - **Full image addresses** Configured hosts use their matching source. For other hosts, including `docker.io` by default, DockerBoost searches configured sources for the same repository and keeps the original name for tagging and archiving. Identical tags can point to different content. Check the selected source or specify a digest.
 - **Browser downloads** Use a browser with OPFS support and enough disk space. Batch exports may prompt you to allow multiple downloads.
 - **Terminal downloads** The scripts require `sh`, `curl`, `jq`, `tar`, and other common tools. Offline installation bundles also require `sha256sum`. Scripts remove temporary files on normal exit, failure, or catchable interruption.

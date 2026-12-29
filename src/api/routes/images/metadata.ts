@@ -24,6 +24,8 @@ export async function platformResponse(request: Request, env: Env) {
   const url = new URL(request.url);
   const result = await fetchImageManifest(requestedImage(url, env), request.signal);
   const { response } = result;
+  // The client shares metadata with a bounded lifetime. Never reuse stale HTTP responses.
+  response.headers.set('cache-control', 'no-store');
   const manifest = await response.clone().json<Manifest>().catch(() => undefined);
   if (!manifest?.config || Array.isArray(manifest.manifests)) return response;
 

@@ -920,3 +920,51 @@ test('configured docker.io is authoritative and a missing image never falls thro
   assert.equal(response.status, 404);
   assert.deepEqual(calls, ['https://docker.io/v2/library/redis/manifests/7']);
 });
+
+test('a faster native nginx cannot displace a pending Docker Hub index', async t => {
+  const bindings = { ...env, IMAGE_SOURCES: [
+    { id: 'native', label: 'Native', url: 'https://native.example' },
+    { id: 'hub', label: 'Hub', url: 'https://hub.example', naming: 'docker-hub' }
+  ] };
+  const paths = [];
+  let release, nativeSignal;
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    paths.push(url.pathname);
+    if (url.hostname === 'hub.example') return new Promise(resolve => { release = resolve; });
+    nativeSignal = init.signal;
+    setImmediate(() => release(Response.json({ manifests: [{ platform: { os: 'linux', architecture: 'arm64' } }] })));
+    return Promise.resolve(Response.json({ platforms: ['linux/amd64'] }));
+  });
+  const response = await worker.fetch(new Request('https://example.com/api/platforms?image=nginx'), bindings);
+  assert.deepEqual(paths, ['/v2/library/nginx/manifests/latest', '/v2/nginx/manifests/latest']);
+  assert.equal(response.headers.get('x-dockerboost-source'), 'hub');
+  assert.equal(response.headers.get('x-dockerboost-fallback'), null);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(nativeSignal.aborted, true);
+  assert.equal((await response.json()).manifests[0].platform.architecture, 'arm64');
+});
+
+test('automatic manifest lookup releases standby after three seconds and times out at six', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  let available = true;
+  const signals = [];
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    if (available && url.hostname === 'registry.k8s.io') return Promise.resolve(Response.json({ platforms: ['linux/amd64'] }));
+    signals.push(init.signal);
+    return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+  });
+  const tick = async ms => { t.mock.timers.tick(ms); await new Promise(setImmediate); };
+  const first = request('/api/platforms?image=nginx');
+  await tick(350);
+  await tick(2650);
+  const fallback = await first;
+  assert.equal(fallback.headers.get('x-dockerboost-source'), 'k8s');
+  assert.equal(fallback.headers.get('x-dockerboost-fallback'), '1');
+  assert.ok(signals[0].aborted);
+  available = false;
+  const second = request('/api/platforms?image=nginx');
+  await tick(350);
+  await tick(5650);
+  assert.equal((await second).status, 504);
+  assert.ok(signals.every(signal => signal.aborted));
+});

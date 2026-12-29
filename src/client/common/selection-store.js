@@ -12,8 +12,17 @@ export async function fetchPlatforms(url, { refresh, signal }) {
   return {
     ok: response.ok,
     manifest: await response.json(),
+    fallback: response.headers.get('x-dockerboost-fallback') === '1',
     source: response.headers.get('x-dockerboost-source')
   };
+}
+
+function lifetime(url, result) {
+  if (result.fallback) return 30_000;
+  const image = new URLSearchParams(url.split('?')[1]).get('image') || '';
+  if (image.includes('@')) return 1_800_000;
+  const name = image.slice(image.lastIndexOf('/') + 1);
+  return !name.includes(':') || name.endsWith(':latest') ? 60_000 : 300_000;
 }
 
 // Single-image panels cache their current result. Batch rows only share pending
@@ -51,14 +60,17 @@ function createPlatformLookup({ batch = false } = {}) {
       lookup.pending = false;
       if ((batch || !cache) && requests.get(url) === lookup) requests.delete(url);
     };
-    promise.then(value => finish(value.ok), () => finish(false));
+    promise.then(value => {
+      if (!batch && value.ok) lookup.expires = Date.now() + lifetime(url, value);
+      finish(value.ok);
+    }, () => finish(false));
     return lookup;
   }
 
   function get(url, { signal, refresh = false } = {}) {
     if (signal?.aborted) return Promise.reject(signal.reason);
     let lookup = requests.get(url);
-    if (!lookup || lookup.controller.signal.aborted || (refresh && !(lookup.pending && lookup.refresh))) {
+    if (!lookup || lookup.expires <= Date.now() || lookup.controller.signal.aborted || (refresh && !(lookup.pending && lookup.refresh))) {
       lookup = start(url, refresh);
     }
     if (!lookup.pending) return lookup.promise;

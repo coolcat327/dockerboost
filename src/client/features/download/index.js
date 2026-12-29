@@ -48,9 +48,9 @@ export const feature = {
   };
   const buildDownload = () => {
     cancelInspection();
-    const { image: input, platform, platformUnsupported, resolvedSource } = selection.current();
+    const { image: input, platform, platformStatus, resolvedSource } = selection.current();
     if (!input.trim() || !platform) {
-      showCommandStatus(!input.trim() ? 'waitingPlatforms' : platformUnsupported ? 'unsupportedPlatforms' : 'noPlatforms');
+      showCommandStatus(!input.trim() ? 'waitingPlatforms' : platformStatus);
       if (!activeExport) {
         browserDownload.setAttribute('aria-disabled', 'true');
         progress.clear();

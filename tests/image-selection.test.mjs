@@ -50,12 +50,12 @@ test('pasted platform is retained and an unsupported choice is not silently chan
   paste('docker pull --platform linux/arm/v7 nginx');
   await new Promise(resolve => setTimeout(resolve, 1050));
   assert.equal(selection.current().platform, '');
-  assert.equal(selection.current().platformUnsupported, true);
+  assert.equal(selection.current().platformStatus, 'unsupportedPlatforms');
   assert.equal(controls.architecture.disabled, false);
   assert.equal(controls.architecture.options[0].textContent, 'Unsupported');
   controls.architecture.value = 'linux/amd64'; controls.architecture.listeners.get('change')();
   assert.equal(selection.current().platform, 'linux/amd64');
-  assert.equal(selection.current().platformUnsupported, false);
+  assert.equal(selection.current().platformStatus, '');
   selection.dispose();
 });
 
@@ -73,10 +73,16 @@ test('a same-image paste immediately invalidates the other tab when the platform
   const a = createImageSelection({ panel: first, ...options }), b = createImageSelection({ panel: second, ...options });
   let notifications = 0; b.onPlatformChange(() => { notifications++; });
   a.init(); b.init(); await new Promise(setImmediate);
+  assert.equal(b.current().platform, '');
+  assert.equal(b.current().platformStatus, 'choosePlatform');
+  assert.equal(second.architecture.disabled, false);
+  first.architecture.value = 'linux/amd64';
+  first.architecture.listeners.get('change')();
   assert.equal(b.current().platform, 'linux/amd64');
+  notifications = 0;
   first.image.listeners.get('paste')({ clipboardData: { getData: () => 'docker pull --platform linux/arm64 nginx' }, preventDefault() {} });
   assert.equal(b.current().platform, '');
-  assert.equal(b.current().platformUnsupported, true);
+  assert.equal(b.current().platformStatus, 'unsupportedPlatforms');
   assert.equal(notifications, 1);
   second.architecture.value = 'linux/amd64'; second.architecture.listeners.get('change')();
   assert.equal(b.current().platform, 'linux/amd64');
@@ -98,7 +104,7 @@ test('an explicitly shared unsupported platform stays unselected until the user 
   const selection = createImageSelection({ panel: controls, locale: () => ({ waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', noPlatforms: 'None', unsupportedPlatforms: 'Unsupported' }), messages: () => ({ automatic: 'Auto' }), flash() {}, store });
   selection.init(); await new Promise(setImmediate);
   assert.equal(selection.current().platform, '');
-  assert.equal(selection.current().platformUnsupported, true);
+  assert.equal(selection.current().platformStatus, 'unsupportedPlatforms');
   assert.equal(store.snapshot().platform, 'linux/arm64/v8');
   controls.architecture.value = 'linux/amd64'; controls.architecture.listeners.get('change')();
   assert.equal(store.snapshot().platformIntent, '');
@@ -212,7 +218,7 @@ test('image selection state and requests belong to each tab', async () => {
   globalThis.window = { location: { host: 'proxy.test' } };
   globalThis.fetch = async (url) => {
     if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [
-      { id: 'mirror-gcr', label: 'Docker Hub' }, { id: 'ghcr', label: 'GitHub' }
+      { id: 'mirror-gcr', label: 'Docker Hub', host: 'mirror.gcr.io' }, { id: 'ghcr', label: 'GitHub' }
     ] }) };
     const selected = new URL(url, 'https://proxy.test').searchParams.get('source');
     return {
@@ -237,8 +243,10 @@ test('image selection state and requests belong to each tab', async () => {
     firstPanel.image.value = 'nginx:latest';
     await firstPanel.image.listeners.get('input')();
     await new Promise((resolve) => setTimeout(resolve, 1050));
-    assert.equal(first.current().platform, 'linux/amd64');
+    assert.equal(first.current().platform, '');
     assert.equal(first.current().resolvedSource, 'mirror-gcr');
+    assert.equal(firstPanel.source.options[0].textContent, 'mirror.gcr.io');
+    assert.equal(firstPanel.source.value, 'auto');
     assert.equal(second.current().image, '');
     assert.equal(secondPanel.architecture.disabled, true);
     assert.equal(firstReady, 1);
@@ -297,15 +305,15 @@ test('a selection group shares image, source, and platform choices', async () =>
     assert.equal(separate.current().image, '');
     assert.equal(downloadPanel.architecture.disabled, true);
     await new Promise((resolve) => setTimeout(resolve, 1050));
-    assert.equal(pull.current().platform, 'linux/amd64');
-    assert.equal(download.current().platform, 'linux/amd64');
+    assert.equal(pull.current().platform, '');
+    assert.equal(download.current().platform, '');
 
     pullPanel.source.value = 'mirror-gcr';
     pullPanel.source.listeners.get('change')();
     assert.equal(downloadPanel.source.value, 'mirror-gcr');
     assert.equal(separatePanel.source.value, 'auto');
     await new Promise((resolve) => setTimeout(resolve, 1050));
-    assert.equal(download.current().platform, 'linux/amd64');
+    assert.equal(download.current().platform, '');
     pullPanel.architecture.value = 'linux/arm64';
     pullPanel.architecture.listeners.get('change')();
     assert.equal(download.current().platform, 'linux/arm64');
@@ -323,9 +331,9 @@ test('a selection group shares image, source, and platform choices', async () =>
     downloadPanel.image.listeners.get('input')();
     assert.equal(pull.current().image, 'alpine:3');
     await new Promise((resolve) => setTimeout(resolve, 1050));
-    assert.equal(pull.current().platform, 'linux/amd64');
-    assert.equal(download.current().platform, 'linux/amd64');
-    assert.equal(group.snapshot().platform, 'linux/amd64');
+    assert.equal(pull.current().platform, '');
+    assert.equal(download.current().platform, '');
+    assert.equal(group.snapshot().platform, '');
   } finally {
     Object.assign(globalThis, original);
   }
@@ -618,6 +626,10 @@ test('batch platform changes while loading, failed lookups and removal stay loca
   pending[0].resolve(Response.json({ platforms: ['linux/amd64', 'linux/arm64/v8'] }));
   await load;
   assert.equal(changes.at(-1).platform, 'linux/arm64/v8');
+  row.choose('');
+  assert.equal(select.value, '');
+  assert.equal(select.disabled, false);
+  assert.equal(changes.at(-1).unsupported, false);
   row.choose('linux/arm/v7');
   assert.equal(changes.at(-1).unsupported, true);
   const retry = row.load(true);
@@ -692,16 +704,19 @@ test('qualified names override form preferences and both panels refresh the same
   await new Promise(setImmediate);
   assert.deepEqual(calls, [['unlisted.example/team/app:1', 'auto', undefined]]);
   assert.equal(a.controls.source.disabled, true);
-  assert.match(a.controls.source.options[0].textContent, /two\.example/);
+  assert.equal(a.controls.source.options[0].textContent, 'two.example');
   assert.equal(a.selection.resolve().accelerated, 'proxy.test/r/two/team/app:1');
   assert.equal(b.selection.resolve().original, 'unlisted.example/team/app:1');
+  a.controls.architecture.value = 'linux/amd64';
+  a.controls.architecture.listeners.get('change')();
+  assert.match(a.controls.source.title, /two\.example\/team\/app:1/);
   const refreshing = a.selection.recheck();
   assert.equal(b.selection.resolve(), undefined);
   await refreshing;
   assert.equal(calls.length, 2);
   assert.equal(calls[1][2], 'no-store');
   for (const { selection } of [a, b]) {
-    assert.equal(selection.current().platformUnsupported, true);
+    assert.equal(selection.current().platformStatus, 'unsupportedPlatforms');
     assert.equal(selection.current().platformIntent, 'linux/amd64');
     assert.equal(selection.current().platform, '');
   }
@@ -710,4 +725,45 @@ test('qualified names override form preferences and both panels refresh the same
   assert.equal(calls.at(-1)[1], 'two');
   assert.equal(a.controls.source.value, 'two');
   assert.equal(b.controls.source.value, 'two');
+});
+
+test('bulk menu only offers discovered platforms and never selects the first one', async t => {
+  const { renderBatchPlatforms } = await import('../src/client/common/batch-selection.js');
+  const original = globalThis.Option;
+  t.after(() => { globalThis.Option = original; });
+  globalThis.Option = class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } };
+  const menu = new Control();
+  menu.replaceChildren(new Option('Platform', ''));
+  const job = { selection: { platforms: ['linux/arm/v7'] } };
+  renderBatchPlatforms(menu, [job, job]);
+  assert.deepEqual(menu.options.map(item => item.value), ['', 'linux/arm/v7']);
+  assert.equal(menu.value, '');
+  menu.value = 'linux/arm/v7';
+  renderBatchPlatforms(menu, [job, { selection: { platforms: ['linux/amd64'] } }]);
+  assert.equal(menu.value, 'linux/arm/v7');
+  renderBatchPlatforms(menu, []);
+  assert.equal(menu.value, '');
+  assert.equal(menu.disabled, true);
+});
+
+test('current platform metadata expires by reference and uses a shorter fallback lifetime', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  for (const [image, fallback, ttl] of [
+    ['nginx:latest', false, 60_000], ['nginx:1', false, 300_000],
+    ['nginx@sha256:' + 'a'.repeat(64), false, 1_800_000], ['nginx:latest', true, 30_000]
+  ]) {
+    const store = createSelectionStore();
+    const url = '/api/platforms?image=' + encodeURIComponent(image);
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ platforms: ['linux/amd64'] },
+      { headers: fallback ? { 'x-dockerboost-fallback': '1' } : {} }));
+    await store.lookupPlatforms(url);
+    now += ttl - 1;
+    await store.lookupPlatforms(url);
+    assert.equal(fetch.mock.callCount(), 1);
+    now++;
+    await store.lookupPlatforms(url);
+    assert.equal(fetch.mock.callCount(), 2);
+    fetch.mock.restore();
+  }
 });

@@ -35,7 +35,7 @@ test('an unsupported shared platform cancels stale image inspection', async t =>
   globalThis.downloadTestProgress = { clear() { clears++; }, info() {}, setLanguage() {} };
   globalThis.downloadTestSelection = value => {
     options = value;
-    return { init() { options.onReset(); }, current: () => ({ image: 'nginx', platform, platformUnsupported: !platform, resolvedSource: 'auto' }), resolve: () => ({ upstream: 'nginx:latest', original: 'nginx:latest' }), onPlatformChange(callback) { changed = callback; }, setLanguage() {} };
+    return { init() { options.onReset(); }, current: () => ({ image: 'nginx', platform, platformStatus: 'unsupportedPlatforms', resolvedSource: 'auto' }), resolve: () => ({ upstream: 'nginx:latest', original: 'nginx:latest' }), onPlatformChange(callback) { changed = callback; }, setLanguage() {} };
   };
   const { feature } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
   feature.init({ panel, locale: () => ({ waitingPlatforms: 'Waiting', noPlatforms: 'None', unsupportedPlatforms: 'Unsupported' }), messages: () => ({}), flash() {}, selectionStore: {} });
@@ -81,14 +81,14 @@ test('download command and inspection follow image resolution state', async t =>
   const nodes = new Map();
   const node = () => ({ textContent: '', disabled: false, attributes: {}, classList: { remove() {}, add() {} }, addEventListener() {}, querySelector() { return node(); }, setAttribute(k, v) { this.attributes[k] = v; }, removeAttribute(k) { delete this.attributes[k]; } });
   const panel = { querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, node()); return nodes.get(selector); } };
-  let options, changed, platform = '', platformUnsupported = false, requests = 0;
+  let options, changed, platform = '', platformStatus = 'noPlatforms', requests = 0;
   const old = { selection: globalThis.downloadTestSelection, commands: globalThis.downloadTestCommands, window: globalThis.window, fetch: globalThis.fetch };
   t.after(() => { for (const [key, value] of Object.entries({ downloadTestSelection: old.selection, downloadTestCommands: old.commands, window: old.window, fetch: old.fetch })) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
   globalThis.window = { location: { origin: 'https://example.com' } };
   globalThis.fetch = async () => { requests++; return Response.json({}); };
   globalThis.downloadTestSelection = value => {
     options = value;
-    return { init() { options.onReset(); }, current: () => ({ image: 'nginx', platform, platformUnsupported, resolvedSource: 'auto' }), resolve: () => ({ upstream: 'library/nginx@sha256:abc', original: 'nginx:stable@sha256:abc' }), onPlatformChange(fn) { changed = fn; }, setLanguage() {} };
+    return { init() { options.onReset(); }, current: () => ({ image: 'nginx', platform, platformStatus, resolvedSource: 'auto' }), resolve: () => ({ upstream: 'library/nginx@sha256:abc', original: 'nginx:stable@sha256:abc' }), onPlatformChange(fn) { changed = fn; }, setLanguage() {} };
   };
   const { feature } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
   let lang = { waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', failedPlatforms: 'Failed', noPlatforms: 'None' };
@@ -96,13 +96,17 @@ test('download command and inspection follow image resolution state', async t =>
   const copy = panel.querySelector('[data-copy="load-command"]'), command = panel.querySelector('#load-command');
   assert.equal(copy.disabled, true); assert.equal(command.textContent, 'Waiting');
   options.onLoading();
-  lang = { waitingPlatforms: '等待', loadingPlatforms: '加载中', failedPlatforms: '查询失败', noPlatforms: '无架构', unsupportedPlatforms: '架构不支持' };
+  lang = { waitingPlatforms: '等待', loadingPlatforms: '加载中', failedPlatforms: '查询失败', noPlatforms: '无架构', choosePlatform: '请选择目标架构', unsupportedPlatforms: '架构不支持' };
   instance.setLanguage(feature.messages['zh-CN']);
   assert.equal(command.textContent, '加载中'); assert.equal(copy.disabled, true);
   options.onError(new Error('offline')); assert.equal(command.textContent, '查询失败'); assert.equal(copy.disabled, true);
   options.onReady(); assert.equal(command.textContent, '无架构'); assert.equal(copy.disabled, true); assert.equal(requests, 0);
-  platformUnsupported = true; options.onReady(); assert.equal(command.textContent, '架构不支持'); assert.equal(copy.disabled, true);
-  platformUnsupported = false;
+  platformStatus = 'choosePlatform'; options.onReady();
+  assert.equal(command.textContent, '请选择目标架构');
+  assert.equal(panel.querySelector('#browser-download').attributes['aria-disabled'], 'true');
+  assert.equal(requests, 0);
+  platformStatus = 'unsupportedPlatforms'; options.onReady(); assert.equal(command.textContent, '架构不支持'); assert.equal(copy.disabled, true);
+  platformStatus = '';
   platform = 'linux/amd64'; options.onReady();
   assert.equal(command.textContent, 'download command'); assert.equal(copy.disabled, false); assert.equal(requests, 1);
   assert.equal(globalThis.downloadTestCommands[0].image, 'nginx:stable@sha256:abc');

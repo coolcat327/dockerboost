@@ -3,14 +3,14 @@ import { batchUpdate, bindBatchCandidates } from '../../common/batch-candidates.
 import { createBatchQueue } from './batch-queue.js';
 import { createDownloadProgress } from '../../common/download-progress.js';
 import { batchCommands } from './terminal-commands.js';
-import { batchCommandStatus, createBatchSelection } from '../../common/batch-selection.js';
+import { renderBatchPlatforms, batchCommandStatus, createBatchSelection } from '../../common/batch-selection.js';
 import { downloadImage } from './image-export-client.js';
 import { shareFragment } from '../../common/share-link.js';
 import { encodeQueueShare, restoreQueueShare } from './queue-share.js';
 import { batchMessages as words } from './messages.js';
 
 const stateLabels = {
-  idle: ['待下载', 'Ready'], queued: ['排队中', 'Queued'], running: ['下载中', 'Downloading'],
+  choosing: ['待选架构', 'Choose a platform'], idle: ['待下载', 'Ready'], queued: ['排队中', 'Queued'], running: ['下载中', 'Downloading'],
   done: ['已保存', 'Saved'], failed: ['失败', 'Failed'], stopped: ['已停止', 'Stopped']
 };
 const isActive = job => job.state === 'queued' || job.state === 'running';
@@ -46,7 +46,7 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
     <div class="batch-queue-table" role="table" aria-labelledby="batch-queue-title">
       <div class="batch-table-heading" role="row">
         <div role="columnheader" data-text="imageName"></div>
-        <div class="architecture-fields" role="columnheader"><select id="batch-platform" data-platform><option value="" disabled selected data-text="platform"></option><option value="linux/amd64">amd64</option><option value="linux/arm64">arm64</option></select></div>
+        <div class="architecture-fields" role="columnheader"><select id="batch-platform" data-platform><option value="" disabled selected data-text="platform"></option></select></div>
         <div role="columnheader" data-text="progress"></div>
         <div class="batch-actions" role="columnheader"><button type="button" class="generate-button" data-action="download" disabled></button><button type="button" class="generate-button button-secondary" data-action="reparse" data-text="reparse" disabled></button></div>
       </div>
@@ -77,6 +77,7 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
   function render(changed) {
     const jobs = [...jobsByKey.values()];
     renderCandidates(english, words.add[english ? 1 : 0], words.removeFromQueue[english ? 1 : 0]);
+    renderBatchPlatforms($('[data-platform]'), jobs);
     const blocked = batchCommandStatus(jobs);
     const entries = blocked ? [] : jobs.map(job => job.entry);
     // Queue transitions keep the same resolved entries and do not change the command.
@@ -95,19 +96,19 @@ export function initBatch({ panel, locale, messages, flash, singleBusy, selectio
     $('[data-queue-count]').textContent = jobs.length;
     let done = 0, failed = 0, running = 0, unsupported = 0;
     for (const row of jobs) {
-      const state = row.state || 'idle';
+      const state = row.state || (row.ready ? 'idle' : 'choosing');
       const active = isActive(row);
       if (state === 'done') done++;
       if (state === 'running') running++;
       if (state === 'failed' || (row.resolveError && !row.resolving)) failed++;
       if (row.resolveError?.kind === 'unsupported') unsupported++;
       if (!changed.has(row)) continue;
-      row.selection.select.disabled = active || row.resolving || (!row.ready && row.resolveError?.kind !== 'unsupported');
+      row.selection.select.disabled = active || row.resolving || row.resolveError?.kind === 'resolveFailed';
       row.action.disabled = row.resolving || (!active && !row.ready && !row.resolveError);
       row.status.dataset.state = row.resolving ? 'resolving' : row.resolveError ? 'failed' : state;
       row.status.textContent = row.resolving ? words.resolving[english ? 1 : 0] : row.resolveError ? [words[row.resolveError.kind][english ? 1 : 0], row.resolveError.detail].filter(Boolean).join(' · ') : `${stateLabels[state][english ? 1 : 0]}${row.error && state === 'failed' ? ` · ${row.error}` : ''}`;
       row.status.title = row.status.textContent;
-      row.action.textContent = active ? (english ? 'Stop' : '停止') : row.resolveError ? words.resolveAgain[english ? 1 : 0] : state === 'idle' || state === 'stopped' ? (english ? 'Download' : '下载') : (english ? 'Redownload' : '重新下载');
+      row.action.textContent = active ? (english ? 'Stop' : '停止') : row.resolveError ? words.resolveAgain[english ? 1 : 0] : state === 'choosing' || state === 'idle' || state === 'stopped' ? (english ? 'Download' : '下载') : (english ? 'Redownload' : '重新下载');
       row.remove.disabled = active;
       row.remove.textContent = english ? 'Remove' : '移除';
       row.remove.title = row.remove.textContent;

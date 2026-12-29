@@ -41,17 +41,21 @@ export async function resolvePlatforms(value, sources, source, signal, refresh, 
     signal.throwIfAborted();
     platforms = platformsFromManifest({ manifests: [{ platform: config }] });
   }
+  const actual = sources.find(item => item.id === resolvedSource);
+  const host = actual?.host || actual?.label;
+  const unknownHost = parsed.host && parsed.host !== 'docker.io' && requested === 'auto';
   return { manifest, platforms: [...new Set(platforms.filter(validPlatform))], image: resolvedImage,
-    requested, qualified: !!parsed.host, fallback: !!parsed.host && parsed.source === 'auto' };
+    requested, qualified: !!parsed.host, fallback: result.fallback || !!unknownHost,
+    host, address: host ? host + '/' + resolvedImage.upstream : '' };
+}
+
+export function describeSource(result, locale) {
+  if (!result?.address) return '';
+  const warning = result.fallback ? ' · ' + locale.checkSource : '';
+  return locale.currentImage + ' ' + result.address + warning;
 }
 
 const INPUT_IDLE_MS = 1000;
-
-// A requested platform must match. Only an implicit preference can fall back.
-export function choosePlatform(platforms, requested, preferred) {
-  if (requested) return matchPlatform(platforms, requested);
-  return matchPlatform(platforms, preferred) || (platforms.includes('linux/amd64') ? 'linux/amd64' : platforms[0]) || '';
-}
 
 export function createImageSelection({
   panel, locale, messages, flash, store = createSelectionStore(), onLoading, onReady, onError, onReset
@@ -59,6 +63,7 @@ export function createImageSelection({
   const image = panel.querySelector('.image-fields input');
   const source = panel.querySelector('.source-fields select');
   const architecture = panel.querySelector('.architecture-fields select');
+  architecture.required = true;
   const origin = Symbol('image-selection');
   const listeners = new Set();
   const notify = () => listeners.forEach(listener => listener());
@@ -67,8 +72,9 @@ export function createImageSelection({
 
   function renderSources() {
     const selected = result?.requested ?? store.snapshot().source;
-    const actual = sources?.find(item => item.id === result?.image.source);
-    const automatic = result?.fallback && actual ? `→ ${actual.host || actual.label}` : messages().automatic;
+    const resolved = selected === 'auto' ? result?.host : '';
+    const automatic = resolved || messages().automatic;
+    source.title = resolved ? messages().automatic + ' · ' + describeSource(result, locale()) : '';
     const options = [new Option(automatic, 'auto'), ...(sources || []).map(item => new Option(item.label, item.id))];
     if (!options.some(item => item.value === selected)) {
       const unavailable = new Option(sources ? `${selected} · ${locale().sourceUnavailable}` : selected, selected);
@@ -92,9 +98,10 @@ export function createImageSelection({
     const { platform, platformIntent } = store.snapshot();
     const platforms = result.platforms;
     if (!platforms.length) { showStatus('noPlatforms'); return; }
-    const selected = choosePlatform(platforms, platformIntent, platform);
+    const requested = platformIntent || platform;
+    const selected = matchPlatform(platforms, requested);
     const options = platforms.map(value => new Option(value, value));
-    placeholder = selected ? '' : 'unsupportedPlatforms';
+    placeholder = selected ? '' : requested ? 'unsupportedPlatforms' : 'choosePlatform';
     if (!selected) {
       const unavailable = new Option(locale()[placeholder], '');
       unavailable.disabled = true;
@@ -133,8 +140,8 @@ export function createImageSelection({
       const resolved = await resolvePlatforms(image.value, sources, source.value, signal, refresh, store.lookupPlatforms);
       if (signal.aborted) return;
       result = resolved;
-      renderSources();
       renderPlatform();
+      renderSources();
       if (architecture.value) store.update({ platform: architecture.value }, origin);
       onReady?.(resolved.manifest);
     } catch (error) {
@@ -162,15 +169,16 @@ export function createImageSelection({
       schedule();
     } else if (result) {
       const previous = architecture.value;
+      const previousStatus = placeholder;
       renderPlatform();
-      if (previous !== architecture.value) notify();
+      if (previous !== architecture.value || previousStatus !== placeholder) notify();
     }
   }
 
   function edit(platformIntent = '') {
     reset();
     if (composing) return;
-    store.update({ image: image.value, platformIntent, ...(platformIntent && { platform: platformIntent }) }, origin);
+    store.update({ image: image.value, platformIntent, platform: platformIntent }, origin);
     schedule();
   }
 
@@ -214,7 +222,7 @@ export function createImageSelection({
     },
     current: () => ({
       image: image.value, source: source.value, platform: architecture.value,
-      platformIntent: store.snapshot().platformIntent, platformUnsupported: placeholder === 'unsupportedPlatforms',
+      platformStatus: placeholder, platformIntent: store.snapshot().platformIntent,
       resolvedSource: result?.image.source
     }),
     resolve: () => result?.image,

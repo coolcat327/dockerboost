@@ -67,9 +67,16 @@ function tagged(response: Response, source: RegistrySource) {
 }
 
 const HEDGE_DELAY_MS = 350;
+const HUB_PRIORITY_MS = 3000;
+const MANIFEST_TIMEOUT_MS = 6000;
 type Attempt = { controller: AbortController; promise: Promise<{ source: RegistrySource; response?: Response; status?: number }> };
 
-async function hedgedPublicFetch(path: RegistryPath, init: RequestInit, sources: RegistrySource[]) {
+async function hedgedPublicFetch(path: RegistryPath, init: RequestInit, sources: RegistrySource[], manifest = false) {
+  const started = Date.now();
+  const deadline = manifest ? started + MANIFEST_TIMEOUT_MS : Infinity;
+  const priorityUntil = started + HUB_PRIORITY_MS;
+  let standby: { source: RegistrySource; response: Response; attempt: Attempt } | undefined;
+  if (manifest) sources = [...sources].sort((a, b) => Number(b.naming === 'docker-hub') - Number(a.naming === 'docker-hub'));
   const active = new Map<RegistrySource, Attempt>();
   let next = 0;
   let batchSize = 1;
@@ -94,10 +101,22 @@ async function hedgedPublicFetch(path: RegistryPath, init: RequestInit, sources:
   try {
     if (init.signal?.aborted) throw init.signal.reason;
     launchBatch();
-    while (active.size) {
+    while (active.size || standby) {
       if (init.signal?.aborted) throw init.signal.reason;
+      const now = Date.now();
+      // A fast native registry can serve a different image with the same name.
+      // Keep its response available while higher-priority requests are pending.
+      if (standby && (now >= priorityUntil || ![...active.keys()].some(item => item.naming === 'docker-hub'))) {
+        const winner = standby;
+        standby = undefined;
+        return tagged(winner.response, winner.source);
+      }
+      if (now >= deadline) return new Response('Manifest lookup timed out', { status: 504 });
+      const wakeAt = standby ? priorityUntil : Math.min(deadline, next < sources.length ? now + HEDGE_DELAY_MS : Infinity);
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = next < sources.length ? new Promise<{ timeout: true }>((resolve) => { timer = setTimeout(() => resolve({ timeout: true }), HEDGE_DELAY_MS); }) : undefined;
+      const timeout = Number.isFinite(wakeAt) ? new Promise<{ timeout: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timeout: true }), wakeAt - now);
+      }) : undefined;
       const result = await Promise.race([
         ...[...active.values()].map((attempt) => attempt.promise),
         ...(timeout ? [timeout] : [])
@@ -105,18 +124,28 @@ async function hedgedPublicFetch(path: RegistryPath, init: RequestInit, sources:
       if (timer) clearTimeout(timer);
       if (init.signal?.aborted) throw init.signal.reason;
       if ('timeout' in result) {
-        launchBatch();
+        if (!standby && Date.now() < deadline) launchBatch();
         continue;
       }
+      const attempt = active.get(result.source)!;
       active.delete(result.source);
-      if (result.response) return tagged(result.response, result.source);
+      if (result.response) {
+        if (!manifest || result.source.naming === 'docker-hub') return tagged(result.response, result.source);
+        if (!standby) standby = { source: result.source, response: result.response, attempt };
+        else {
+          attempt.controller.abort();
+          void result.response.body?.cancel().catch(() => {});
+        }
+        continue;
+      }
       failures.push(result.status || 502);
-      if (!active.size && next < sources.length) launchBatch();
+      if (!standby && !active.size && next < sources.length) launchBatch();
     }
     if (init.signal?.aborted) throw init.signal.reason;
     const status = failures.every((value) => value === 404) ? 404 : failures.some((value) => value === 504) ? 504 : 502;
     return new Response(status === 404 ? "Image not found in configured sources" : "Configured image sources are unavailable", { status });
   } finally {
+    if (standby) active.set(standby.source, standby.attempt);
     // A losing request may already have returned headers before the winner was chosen.
     for (const { controller, promise } of active.values()) {
       controller.abort();
@@ -131,6 +160,12 @@ export async function registryPublicFetch(sources: RegistrySource[], path: Regis
     return tagged(await publicFetchFromSource(path, init, source), source);
   }
   return hedgedPublicFetch(path, init, sources);
+}
+
+// Keep prioritization and time limits off the streaming Registry proxy.
+export function registryManifestFetch(sources: RegistrySource[], path: RegistryPath, init: RequestInit, sourceId: string) {
+  return sourceId === AUTO_SOURCE ? hedgedPublicFetch(path, init, sources, true)
+    : registryPublicFetch(sources, path, init, sourceId);
 }
 
 export function passthrough(response: Response) {

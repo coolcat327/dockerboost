@@ -4,13 +4,17 @@ const common = {
     skipTools: '跳转到工具',
     pageTitle: 'DockerBoost · Docker 镜像加速站',
     home: 'DockerBoost 首页',
+    switchLanguage: '切换语言，当前为简体中文',
     tools: 'Docker 操作',
-    incompleteBatch: '请先处理或移除解析失败的镜像，再复制全部命令。',
+    incompleteBatch: '请先为所有镜像选择可用架构，再复制全部命令。',
     sourceUnavailable: '镜像源不可用，请重新选择',
     sourceFailed: '镜像源列表加载失败，请重试',
     loadingPlatforms: '正在读取镜像架构…',
     failedPlatforms: '镜像架构查询失败',
     unsupportedPlatforms: '所选架构不可用，请重新选择',
+    currentImage: '当前镜像',
+    checkSource: '已匹配其他仓库的同名镜像，请核对来源',
+    choosePlatform: '请选择目标架构',
     noPlatforms: '未找到可用架构',
     waitingPlatforms: '待获取'
   },
@@ -19,13 +23,17 @@ const common = {
     skipTools: 'Skip to tools',
     pageTitle: 'DockerBoost · Docker toolkit',
     home: 'DockerBoost home',
+    switchLanguage: 'Change language, currently English',
     tools: 'Docker tools',
-    incompleteBatch: 'Resolve or remove failed images before copying all commands.',
+    incompleteBatch: 'Choose an available platform for each image before copying all commands.',
     sourceUnavailable: 'Source unavailable, choose another',
     sourceFailed: 'Unable to load image sources. Try again.',
     loadingPlatforms: 'Loading image architectures…',
     failedPlatforms: 'Image architecture lookup failed',
     unsupportedPlatforms: 'Selected architecture unavailable; choose another',
+    currentImage: 'Resolved image',
+    checkSource: 'Matched the same name in another registry. Check the source.',
+    choosePlatform: 'Choose a platform',
     noPlatforms: 'No architecture available',
     waitingPlatforms: 'Awaiting lookup'
   }
@@ -58,6 +66,13 @@ export function createLanguage() {
   try { saved = localStorage.getItem('dockerboost-language') || localStorage.getItem('dockwave-language'); } catch { /* Language still works without persistent storage. */ }
   const detected = saved || (navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en');
   let language = common[detected] ? detected : 'zh-CN';
+  const picker = document.querySelector('.language-switch');
+  const trigger = document.querySelector('.language-trigger');
+  const options = document.querySelector('#language-options');
+  const setOpen = (open) => {
+    options.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+  };
   const buttons = [...document.querySelectorAll('.language')];
   let registrations = [];
   const locale = () => common[language];
@@ -65,6 +80,8 @@ export function createLanguage() {
   const applyLanguage = (nextLanguage) => {
     language = common[nextLanguage] ? nextLanguage : 'zh-CN';
     document.documentElement.lang = language;
+    trigger.title = locale().switchLanguage;
+    trigger.setAttribute('aria-label', trigger.title);
     document.title = locale().pageTitle;
     setText(document, '[data-i18n="heroTitle"]', locale().heroTitle);
     setText(document, '[data-i18n="skipTools"]', locale().skipTools);
@@ -78,7 +95,6 @@ export function createLanguage() {
     });
     buttons.forEach((button) => {
       const active = button.dataset.language === language;
-      button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     });
     try { localStorage.setItem('dockerboost-language', language); } catch { /* Keep the current language for this page. */ }
@@ -86,7 +102,23 @@ export function createLanguage() {
   const bind = (items) => {
     registrations = items;
     applyLanguage(language);
-    buttons.forEach((button) => button.addEventListener('click', () => applyLanguage(button.dataset.language)));
+    trigger.addEventListener('click', () => setOpen(options.hidden));
+    const dismissOutside = (event) => {
+      if (!options.hidden && !picker.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener('click', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !options.hidden) {
+        setOpen(false);
+        trigger.focus();
+      }
+    });
+    buttons.forEach((button) => button.addEventListener('click', () => {
+      applyLanguage(button.dataset.language);
+      setOpen(false);
+      trigger.focus();
+    }));
   };
   return { locale, messages, bind };
 }

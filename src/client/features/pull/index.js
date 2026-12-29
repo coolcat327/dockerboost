@@ -17,9 +17,9 @@ export const feature = {
     const showStatus = state => { commandState = state; command.textContent = locale()[state]; copyCommand.disabled = true; };
     const resetCommand = () => showStatus('waitingPlatforms');
     const buildPull = () => {
-      const { image: input, platform, platformUnsupported } = selection.current();
+      const { image: input, platform, platformStatus } = selection.current();
       if (!input.trim()) { resetCommand(); return; }
-      if (!platform) { showStatus(platformUnsupported ? 'unsupportedPlatforms' : 'noPlatforms'); return; }
+      if (!platform) { showStatus(platformStatus); return; }
       const image = selection.resolve();
       commandState = ''; copyCommand.disabled = false;
       command.textContent = pullCommand(image, platform);

@@ -1,6 +1,6 @@
 import type { Env } from '../../common/types';
 import { OCI_ACCEPT, selectPlatform } from '../../../common/image-manifest.js';
-import { registryPublicFetch } from '../../common/registry';
+import { registryManifestFetch, registryPublicFetch } from '../../common/registry';
 import { HttpError } from '../../common/errors';
 import { registrySources, registrySource, sourceFrom, AUTO_SOURCE } from '../../common/sources';
 import { imageTarget, repositoryFor, validPlatform } from '../../../common/image-syntax.js';
@@ -31,12 +31,17 @@ export function requestedImage(url: URL, env: Env) {
 
 export async function fetchImageManifest(requested: ReturnType<typeof requestedImage>, signal: AbortSignal) {
   const { sources, source, image, display } = requested;
-  const response = await registryPublicFetch(sources,
+  const response = await registryManifestFetch(sources,
     candidate => `/v2/${repositoryFor(image.repo, candidate)}/manifests/${image.reference}`,
     { headers: { accept: OCI_ACCEPT }, signal }, source);
   if (!response.ok) throw upstreamError(response, `镜像仓库返回 ${response.status}`);
   const resolvedSource = response.headers.get('x-dockerboost-source') || source;
-  const repository = repositoryFor(image.repo, registrySource(sources, resolvedSource));
+  const winner = registrySource(sources, resolvedSource);
+  const repository = repositoryFor(image.repo, winner);
+  response.headers.delete('x-dockerboost-fallback');
+  if (source === AUTO_SOURCE && winner.naming !== 'docker-hub' && sources.some(item => item.naming === 'docker-hub')) {
+    response.headers.set('x-dockerboost-fallback', '1');
+  }
   return { response, sources, source: resolvedSource, repository, image, display };
 }
 

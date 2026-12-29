@@ -55,10 +55,16 @@ function environment(t, { hash = '', pathname = '/', search = '', failId, failLa
       return instance;
     },
   }));
+  const trigger = element(), options = element(), picker = element();
+  options.hidden = true;
   const chinese = element(), english = element();
+  picker.contains = target => [trigger, options, chinese, english].includes(target);
   chinese.dataset.language = 'zh-CN'; english.dataset.language = 'en';
   const document = { ...element(), documentElement: { lang: 'zh-CN' },
     querySelector(selector) {
+      if (selector === '.language-trigger') return trigger;
+      if (selector === '#language-options') return options;
+      if (selector === '.language-switch') return picker;
       const match = selector.match(/data-(tab|panel)="([^"]+)"/);
       return match ? (match[1] === 'tab' ? tabs : panels).get(match[2]) : element();
     },
@@ -77,7 +83,7 @@ function environment(t, { hash = '', pathname = '/', search = '', failId, failLa
     t.after(() => { if (previous) Object.defineProperty(globalThis, name, previous); else delete globalThis[name]; });
   }
   t.mock.method(console, 'error', () => {});
-  return { tabs, panels, contexts, instances, features, initCalls, historyWrites, window, chinese, english, reloads: () => reloads };
+  return { tabs, panels, contexts, instances, features, initCalls, historyWrites, window, chinese, english, trigger, options, reloads: () => reloads };
 }
 
 test('tab activation is synchronous and instances, state and shared selection survive switching', async t => {
@@ -199,6 +205,30 @@ test('copy does not mark changed content as copied while clipboard access is pen
   assert.ok(e.instances.has('install'));
 });
 
+
+test('language picker restores focus on selection and Escape and dismisses outside', async t => {
+  const { trigger, options, english } = environment(t);
+  await startApp();
+  trigger.emit('click');
+  assert.equal(options.hidden, false);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  document.emit('focusin', { target: english });
+  assert.equal(options.hidden, false);
+  english.emit('click');
+  assert.equal(english.getAttribute('aria-pressed'), 'true');
+  assert.match(trigger.getAttribute('aria-label'), /English/);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.ok(trigger.focused);
+  trigger.focused = false;
+  trigger.emit('click');
+  document.emit('keydown', { key: 'Escape' });
+  assert.ok(options.hidden && trigger.focused);
+  for (const event of ['click', 'focusin']) {
+    trigger.emit('click');
+    document.emit(event, { target: { closest: () => null } });
+    assert.ok(options.hidden);
+  }
+});
 
 test('the tools and language switching remain usable when local storage is unavailable', async t => {
   const e = environment(t);

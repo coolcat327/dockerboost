@@ -1,7 +1,7 @@
 import { candidateKey } from '../../common/batch-images.js';
 import { batchUpdate, bindBatchCandidates } from '../../common/batch-candidates.js';
 import { pullCommand } from './pull-command.js';
-import { batchCommandStatus, createBatchSelection } from '../../common/batch-selection.js';
+import { renderBatchPlatforms, batchCommandStatus, createBatchSelection } from '../../common/batch-selection.js';
 
 export function initBatchPull({ panel, locale, messages, selectionStore }) {
   const heading = panel.querySelector('.panel-copy');
@@ -27,7 +27,7 @@ export function initBatchPull({ panel, locale, messages, selectionStore }) {
       <div class="batch-section-heading"><h3 id="pull-queue-title" tabindex="-1"><span class="batch-step">03</span><span data-text="queue"></span><span class="batch-queue-count" data-count>0</span></h3></div>
       <p class="batch-queue-hint" data-text="queueHint"></p>
       <div class="batch-queue-table pull-queue-table" role="table" aria-labelledby="pull-queue-title">
-        <div class="batch-table-heading pull-queue-heading" role="row"><span role="columnheader" data-text="imageName"></span><div role="columnheader" class="architecture-fields"><select data-platform><option value="" disabled selected data-text="platform"></option><option value="linux/amd64">amd64</option><option value="linux/arm64">arm64</option></select></div><div class="pull-queue-heading-actions" role="columnheader"><button type="button" class="generate-button button-secondary" data-action="reparse" data-text="reparse"></button></div></div>
+        <div class="batch-table-heading pull-queue-heading" role="row"><span role="columnheader" data-text="imageName"></span><div role="columnheader" class="architecture-fields"><select data-platform><option value="" disabled selected data-text="platform"></option></select></div><div class="pull-queue-heading-actions" role="columnheader"><button type="button" class="generate-button button-secondary" data-action="reparse" data-text="reparse"></button></div></div>
         <div data-queue-list role="rowgroup"></div>
       </div>
       <p class="batch-empty" data-queue-empty data-text="queueEmpty"></p>
@@ -43,8 +43,8 @@ export function initBatchPull({ panel, locale, messages, selectionStore }) {
   const words = {
     limitations: ['支持范围与使用提示', 'Supported configuration & tips'], note: ['仅支持公开镜像；变量与多文件配置请先使用 docker compose config 展开；不会执行 build。', 'Public images only. Expand variables and multiple files with docker compose config first; build is not executed.'],
     input: ['批量输入', 'Batch input'], inputHint: ['粘贴或拖入镜像信息', 'Paste or drop image information'], upload: ['上传文件', 'Upload file'], placeholder: ['支持 Compose 配置或每行一个镜像的列表', 'Supports Compose configuration or one image per line'],
-    selection: ['选择镜像', 'Select images'], selectionHint: ['将需要的镜像加入解析队列', 'Add images to the resolution queue'], selectionEmpty: ['解析后，镜像会显示在这里。', 'Parsed images appear here.'], addAll: ['全部加入', 'Add all'], add: ['加入解析队列', 'Add to queue'], remove: ['移除解析队列', 'Remove from queue'], queue: ['解析队列', 'Resolution queue'], queueHint: ['自动解析镜像源与架构，生成拉取命令', 'Resolve sources and architectures to generate pull commands'], queueEmpty: ['从上方选择镜像并加入队列。', 'Add images from above to the queue.'], imageName: ['镜像名', 'Image name'], platform: ['选择架构', 'Architecture'], reparse: ['重新解析', 'Reparse all'], retry: ['重新解析', 'Retry'], removeJob: ['移除', 'Remove'],
-    commandStep: ['拉取命令', 'Pull commands'], command: ['拉取命令', 'Pull commands'], copy: ['复制全部', 'Copy all'], empty: ['将镜像加入队列后显示拉取命令', 'Add images to the queue to show pull commands'], loading: ['正在解析镜像…', 'Resolving image…'], unsupported: ['该镜像不支持所选架构', 'Selected architecture is not supported'], error: ['解析失败', 'Resolution failed']
+    selection: ['选择镜像', 'Select images'], selectionHint: ['将需要的镜像加入解析队列', 'Add images to the resolution queue'], selectionEmpty: ['解析后，镜像会显示在这里。', 'Parsed images appear here.'], addAll: ['全部加入', 'Add all'], add: ['加入解析队列', 'Add to queue'], remove: ['移除解析队列', 'Remove from queue'], queue: ['解析队列', 'Resolution queue'], queueHint: ['选择目标架构后生成拉取命令', 'Choose a platform to generate pull commands'], queueEmpty: ['从上方选择镜像并加入队列。', 'Add images from above to the queue.'], imageName: ['镜像名', 'Image name'], platform: ['选择架构', 'Architecture'], reparse: ['重新解析', 'Reparse all'], retry: ['重新解析', 'Retry'], removeJob: ['移除', 'Remove'],
+    commandStep: ['拉取命令', 'Pull commands'], command: ['拉取命令', 'Pull commands'], copy: ['复制全部', 'Copy all'], empty: ['将镜像加入队列并选择架构后显示拉取命令', 'Add images and select platforms to show pull commands'], loading: ['正在解析镜像…', 'Resolving image…'], unsupported: ['该镜像不支持所选架构', 'Selected architecture is not supported'], error: ['解析失败', 'Resolution failed']
   };
   const text = key => words[key][english ? 1 : 0];
   const renderCandidates = bindBatchCandidates({
@@ -54,6 +54,7 @@ export function initBatchPull({ panel, locale, messages, selectionStore }) {
   function render(changed) {
     const jobs = [...jobsByKey.values()];
     renderCandidates(english, text('add'), text('remove'));
+    renderBatchPlatforms($('[data-platform]'), jobs);
     const blocked = batchCommandStatus(jobs);
     const commands = blocked ? [] : [...new Set(jobs.map(job => job.command))];
     const output = $('#pull-batch-command');

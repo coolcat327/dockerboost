@@ -57,7 +57,7 @@
   .image-form, .download-image { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 @container workspace (min-width:65rem) {
-  .image-form, .download-image { grid-template-columns:minmax(180px,.8fr) minmax(0,1.5fr) minmax(180px,.8fr) auto; }
+  .image-form, .download-image { grid-template-columns:minmax(14rem,1fr) minmax(0,1.4fr) minmax(180px,.8fr) auto; }
   .image-form > .share-button { width:140px; }
   .download-actions { width:280px; }
 }

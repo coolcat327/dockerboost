@@ -121,7 +121,7 @@ Helm 默认为不安装。版本目录由维护的正式历史版本（`src/api/
 
 队列分享在浏览器生成并复制当前全部队列项的链接，空队列禁用。分享内容仅含镜像原始引用和每项平台（含完整变体），已解析项使用实际选择的平台，未解析或不支持的平台保留指定偏好；不包含 Compose 源文、下载状态、进度和临时文件。镜像源仍由接收方自动解析。
 
-链接使用 URL fragment，格式为 `#download-batch?v=1&queue=<URL 编码的 JSON 二元数组>`；数组中的每项为 `[image, platform]`，空平台表示自动选择。编码长度超过 2048 字符时优先尝试浏览器原生 gzip，并在更短时改用 `#download-batch?v=1&gzip=<Base64URL>`。完全无状态，不调用分享 API、不在服务端保存队列。压缩格式参考 [Compression Streams API](https://developer.mozilla.org/en-US/docs/Web/API/Compression_Streams_API)。不支持压缩的浏览器使用可读格式；不支持解压时明确提示使用新版浏览器。
+链接使用 URL fragment，格式为 `#download-batch?v=1&queue=<URL 编码的 JSON 二元数组>`；数组中的每项为 `[image, platform]`，空平台表示等待接收方选择。编码长度超过 2048 字符时优先尝试浏览器原生 gzip，并在更短时改用 `#download-batch?v=1&gzip=<Base64URL>`。完全无状态，不调用分享 API、不在服务端保存队列。压缩格式参考 [Compression Streams API](https://developer.mozilla.org/en-US/docs/Web/API/Compression_Streams_API)。不支持压缩的浏览器使用可读格式；不支持解压时明确提示使用新版浏览器。
 
 接收方打开链接即进入下载页的批量模式，完整校验后去重、入队并通过 `createBatchSelection` 逐项解析；不自动开始下载，也不会静默切换指定架构。成功恢复后清除 URL 片段。版本、条目、镜像引用基础格式、平台及重复参数经过校验，错误链接不部分导入。每个分享最多 1000 项，片段上限 64 KiB，解压后的载荷上限 1 MiB，流式读取时执行限制；超限时明确提示。分享快照在点击时固定，不受之后的队列变化影响。
 

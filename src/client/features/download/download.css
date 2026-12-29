@@ -33,6 +33,7 @@
 :is([data-panel="download"],[data-panel="pull"]) .batch-step { font:0.75rem monospace; color:var(--cyan) }
 :is([data-panel="download"],[data-panel="pull"]) .batch-hint,
 :is([data-panel="download"],[data-panel="pull"]) .batch-image-name small { color:var(--muted); font-size:0.75rem; line-height:1.7 }
+:is([data-panel="download"],[data-panel="pull"]) .source-warning { color:var(--ink); font-weight:700 }
 :is([data-panel="download"],[data-panel="pull"]) .batch-input-label { display:block; margin-bottom:10px; color:var(--muted); font-size:0.875rem }
 :is([data-panel="download"],[data-panel="pull"]) .compose-batch textarea { box-sizing:border-box; display:block; width:100%; height:var(--compose-content-height); min-height:0; resize:none; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; white-space:pre; overflow-wrap:normal; tab-size:2; padding:16px; background:var(--inset); color:var(--ink); border:1px solid var(--control-line); border-radius:10px; font:1rem/1.65 monospace }
 :is([data-panel="download"],[data-panel="pull"]) .compose-batch input[type="file"] { min-width:0; max-width:100%; color:var(--muted); font:0.8125rem sans-serif; flex:1 1 12.5rem }
