@@ -120,7 +120,7 @@ pnpm run validate
 
 ## 部署
 
-先安装依赖。页面公开配置和默认镜像源位于 `config.js`，平台配置位于 `wrangler.jsonc` 和 `edgeone.json`。
+先安装依赖。页面公开配置和默认镜像源位于 `config.js`，平台配置位于 `wrangler.jsonc` 和 `edgeone.json`。自定义镜像源使用 [`host` 配置](docs/api.md#镜像源配置)。升级后请更新 `IMAGE_SOURCES`，并重新生成使用旧源 ID 的链接和命令。
 
 ### Cloudflare Workers
 

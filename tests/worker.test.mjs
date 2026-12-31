@@ -24,7 +24,7 @@ test('metadata APIs reject incomplete image references before contacting a regis
   let requests = 0;
   t.mock.method(globalThis, 'fetch', async () => { requests++; throw new Error('unexpected request'); });
   for (const image of [':latest', 'nginx:', 'nginx@', 'owner//image', 'owner/../image', 'owner/./image', 'nginx@sha256:abc/extra']) {
-    const response = await request(`/api/inspect?source=mirror-gcr&image=${encodeURIComponent(image)}`);
+    const response = await request(`/api/inspect?source=mirror.gcr.io&image=${encodeURIComponent(image)}`);
     assert.equal(response.status, 400, image);
   }
   assert.equal(requests, 0);
@@ -37,13 +37,13 @@ test('tagged digest metadata requests use the repository without the tag', async
     paths.push(new URL(url).pathname);
     return Response.json({ schemaVersion: 2, manifests: [] });
   });
-  const response = await request(`/api/platforms?source=mirror-gcr&image=${encodeURIComponent(`nginx:stable@${digest}`)}`);
+  const response = await request(`/api/platforms?source=mirror.gcr.io&image=${encodeURIComponent(`nginx:stable@${digest}`)}`);
   assert.equal(response.status, 200);
   assert.deepEqual(paths, [`/v2/library/nginx/manifests/${digest}`]);
 });
 
 test('terminal plans retain qualified names and tags while resolving digest repository paths', async t => {
-  const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([{ id: 'ghcr', label: 'GHCR', url: 'https://ghcr.io', naming: 'native' }]) };
+  const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([{ host: 'ghcr.io', label: 'GHCR', naming: 'native' }]) };
   const digest = `sha256:${'a'.repeat(64)}`;
   const config = { digest: `sha256:${'b'.repeat(64)}`, size: 3 };
   const image = `ghcr.io/owner/image:stable@${digest}`;
@@ -52,7 +52,7 @@ test('terminal plans retain qualified names and tags while resolving digest repo
     const path = new URL(url).pathname; paths.push(path);
     return path.includes('/blobs/') ? Response.json({ os: 'linux', architecture: 'amd64' }) : Response.json({ schemaVersion: 2, config, layers: [] });
   });
-  const query = `image=${encodeURIComponent(image)}&source=ghcr`;
+  const query = `image=${encodeURIComponent(image)}&source=ghcr.io`;
   const planResponse = await worker.fetch(new Request(`https://example.com/api/download-plan?${query}`), sourceEnv);
   assert.equal(planResponse.status, 200);
   const plan = await planResponse.json();
@@ -73,17 +73,17 @@ test('source list has a short cache', async () => {
 
 test('a configured source controls repository naming and the client source metadata', async (t) => {
   const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([
-    { id: 'custom', label: 'Custom', url: 'https://custom.example', naming: 'docker-hub', requiresNamespace: false, example: 'alpine:3' }
+    { host: 'custom.example', label: 'Custom', naming: 'docker-hub', requiresNamespace: false, example: 'alpine:3' }
   ]) };
   const response = await worker.fetch(new Request('https://example.com/api/sources'), sourceEnv);
   assert.deepEqual((await response.json()).sources, [
-    { id: 'custom', label: 'Custom', host: 'custom.example', naming: 'docker-hub', requiresNamespace: false, example: 'alpine:3' }
+    { host: 'custom.example', label: 'Custom', naming: 'docker-hub', requiresNamespace: false, example: 'alpine:3' }
   ]);
   t.mock.method(globalThis, 'fetch', async (url) => {
     assert.equal(String(url), 'https://custom.example/v2/library/alpine/manifests/3');
     return Response.json({ schemaVersion: 2, manifests: [] });
   });
-  const manifest = await worker.fetch(new Request('https://example.com/api/platforms?image=alpine:3&source=custom'), sourceEnv);
+  const manifest = await worker.fetch(new Request('https://example.com/api/platforms?image=alpine:3&source=custom.example'), sourceEnv);
   assert.equal(manifest.status, 200);
 });
 
@@ -124,7 +124,7 @@ test('platform lookup preserves a valid manifest when its optional config reques
     return new Response('unavailable', { status: 503 });
   });
   for (mode of ['network', 'http']) {
-    const response = await request('/api/platforms?image=nginx:latest&source=mirror-gcr');
+    const response = await request('/api/platforms?image=nginx:latest&source=mirror.gcr.io');
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('x-upstream'), 'retained');
     assert.equal(await response.text(), raw);
@@ -143,7 +143,7 @@ test('platform lookup does not return a fallback manifest when config reading is
     } }));
   });
   const controller = new AbortController();
-  const pending = worker.fetch(new Request('https://example.com/api/platforms?image=nginx&source=mirror-gcr', { signal: controller.signal }), env);
+  const pending = worker.fetch(new Request('https://example.com/api/platforms?image=nginx&source=mirror.gcr.io', { signal: controller.signal }), env);
   await started;
   controller.abort();
   assert.notEqual((await pending).status, 200);
@@ -159,9 +159,9 @@ test('download endpoints reject an unverified platform when single-manifest conf
     return new Response('unavailable', { status: 503 });
   });
   for (mode of ['network', 'malformed', 'http']) {
-    const inspect = await request('/api/inspect?image=nginx&source=mirror-gcr&platform=linux%2Farm64');
+    const inspect = await request('/api/inspect?image=nginx&source=mirror.gcr.io&platform=linux%2Farm64');
     assert.equal((await inspect.json()).platform, 'linux/arm64');
-    const response = await request(`/api/download-plan?image=nginx&source=mirror-gcr&platform=linux%2Farm64`);
+    const response = await request(`/api/download-plan?image=nginx&source=mirror.gcr.io&platform=linux%2Farm64`);
     assert.equal(response.status, 502, mode);
     assert.match((await response.json()).error, /无法确认镜像架构/);
   }
@@ -180,7 +180,7 @@ test('single-manifest metadata propagates cancellation while reading optional co
   for (const endpoint of ['/api/inspect', '/api/download-plan']) {
     const started = new Promise(resolve => { notify = resolve; });
     const controller = new AbortController();
-    const pending = worker.fetch(new Request(`https://example.com${endpoint}?image=nginx&source=mirror-gcr`, { signal: controller.signal }), env);
+    const pending = worker.fetch(new Request(`https://example.com${endpoint}?image=nginx&source=mirror.gcr.io`, { signal: controller.signal }), env);
     await started;
     controller.abort();
     assert.notEqual((await pending).status, 200, endpoint);
@@ -202,7 +202,7 @@ test('inspection reports the selected platform compressed image size', async (t)
       { digest: `sha256:${'e'.repeat(64)}`, size: 200 }
     ] });
   });
-  const response = await request('/api/inspect?image=nginx:latest&platform=linux/arm64&source=mirror-gcr');
+  const response = await request('/api/inspect?image=nginx:latest&platform=linux/arm64&source=mirror.gcr.io');
   assert.equal(response.status, 200);
   assert.equal((await response.json()).sizeBytes, 340);
 });
@@ -253,8 +253,8 @@ test('automatic source selection returns the first successful configured source'
   const sourceEnv = {
     ...env,
     IMAGE_SOURCES: JSON.stringify([
-      { id: 'slow-miss', label: 'Slow miss', url: 'https://miss.example' },
-      { id: 'fast-hit', label: 'Fast hit', url: 'https://hit.example' }
+      { host: 'miss.example', label: 'Slow miss' },
+      { host: 'hit.example', label: 'Fast hit' }
     ])
   };
   t.mock.method(globalThis, 'fetch', async (url) => {
@@ -263,15 +263,15 @@ test('automatic source selection returns the first successful configured source'
   });
   const response = await worker.fetch(new Request('https://example.com/api/platforms?image=nginx:latest&source=auto'), sourceEnv);
   assert.equal(response.status, 200);
-  assert.equal(response.headers.get('x-dockerboost-source'), 'fast-hit');
+  assert.equal(response.headers.get('x-dockerboost-source'), 'hit.example');
 });
 
 test('automatic source selection uses native repository paths outside Docker Hub mirrors', async (t) => {
   const sourceEnv = {
     ...env,
     IMAGE_SOURCES: JSON.stringify([
-      { id: 'mirror-gcr', label: 'Mirror', url: 'https://mirror.example' },
-      { id: 'k8s', label: 'Kubernetes', url: 'https://k8s.example' }
+      { host: 'mirror.example', label: 'Mirror', naming: 'docker-hub' },
+      { host: 'k8s.example', label: 'Kubernetes' }
     ])
   };
   const paths = [];
@@ -291,28 +291,28 @@ test('automatic source selection uses native repository paths outside Docker Hub
 });
 
 test('reserved source paths select the upstream without stealing ordinary namespaces', async (t) => {
-  const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([{ id: 'hub', label: 'Hub', url: 'https://upstream.example' }]) };
+  const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([{ host: 'upstream.example', label: 'Hub' }]) };
   const paths = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
     paths.push(String(url));
     return new Response('manifest');
   });
-  const response = await worker.fetch(new Request('https://example.com/v2/r/hub/library/nginx/manifests/latest'), sourceEnv);
+  const response = await worker.fetch(new Request('https://example.com/v2/r/upstream.example/library/nginx/manifests/latest'), sourceEnv);
   assert.equal(await response.text(), 'manifest');
-  await worker.fetch(new Request('https://example.com/v2/hub/team/app/manifests/latest?source=hub'), sourceEnv);
-  await worker.fetch(new Request('https://example.com/v2/dkbst/hub/team/app/manifests/latest?source=hub'), sourceEnv);
+  await worker.fetch(new Request('https://example.com/v2/hub/team/app/manifests/latest?source=upstream.example'), sourceEnv);
+  await worker.fetch(new Request('https://example.com/v2/dkbst/hub/team/app/manifests/latest?source=upstream.example'), sourceEnv);
   assert.deepEqual(paths, [
     'https://upstream.example/v2/library/nginx/manifests/latest',
     'https://upstream.example/v2/hub/team/app/manifests/latest',
     'https://upstream.example/v2/dkbst/hub/team/app/manifests/latest'
   ]);
-  assert.equal((await worker.fetch(new Request('https://example.com/v2/r/hub/team/app/manifests/latest?source=other'), sourceEnv)).status, 400);
+  assert.equal((await worker.fetch(new Request('https://example.com/v2/r/upstream.example/team/app/manifests/latest?source=other'), sourceEnv)).status, 400);
 });
 
 test('auto source uses the same native repository for platforms, inspection, and download plans', async (t) => {
   const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([
-    { id: 'mirror-gcr', label: 'Mirror', url: 'https://mirror.example' },
-    { id: 'k8s', label: 'K8S', url: 'https://k8s.example' }
+    { host: 'mirror.example', label: 'Mirror', naming: 'docker-hub' },
+    { host: 'k8s.example', label: 'K8S' }
   ]) };
   const config = { digest: `sha256:${'a'.repeat(64)}`, size: 3 };
   const layer = { digest: `sha256:${'b'.repeat(64)}`, size: 3 };
@@ -332,7 +332,7 @@ test('auto source uses the same native repository for platforms, inspection, and
   assert.deepEqual((await platforms.json()).platforms, ['linux/amd64']);
   const inspection = await worker.fetch(new Request(`${base}/api/inspect?${query}`), sourceEnv);
   assert.equal(inspection.status, 200);
-  assert.equal((await inspection.json()).source, 'k8s');
+  assert.equal((await inspection.json()).source, 'k8s.example');
   const plan = await worker.fetch(new Request(`${base}/api/download-plan?${query}`), sourceEnv);
   assert.equal(plan.status, 200);
   assert.equal((await plan.json()).repository, 'kube-proxy');
@@ -352,8 +352,8 @@ test('qualified registry references pin their source and preserve the native rep
   const hub = await request('/api/platforms?image=docker.io%2Fnginx%3Alatest&source=auto');
   assert.equal(hub.status, 200);
   assert.equal(paths.at(-1), 'https://mirror.gcr.io/v2/library/nginx/manifests/latest');
-  assert.equal((await request('/api/platforms?image=ghcr.io%2Fteam%2Fapp%3A1&source=k8s')).status, 400);
-  assert.equal((await request('/api/platforms?image=docker.io%2Fnginx%3Alatest&source=k8s')).status, 200);
+  assert.equal((await request('/api/platforms?image=ghcr.io%2Fteam%2Fapp%3A1&source=registry.k8s.io')).status, 400);
+  assert.equal((await request('/api/platforms?image=docker.io%2Fnginx%3Alatest&source=registry.k8s.io')).status, 200);
   assert.equal(paths.at(-1), 'https://registry.k8s.io/v2/nginx/manifests/latest');
   assert.equal((await request('/api/platforms?image=unknown.example%2Fteam%2Fapp%3A1')).status, 200);
   assert.equal(paths.at(-1), 'https://mirror.gcr.io/v2/team/app/manifests/1');
@@ -364,8 +364,8 @@ test('metadata lookups reuse one source configuration through fallback and confi
   const bindings = { get IMAGE_SOURCES() {
     reads++;
     return [
-      { id: 'first', label: 'First', url: 'https://first.example', naming: 'docker-hub' },
-      { id: 'second', label: 'Second', url: 'https://second.example' }
+      { host: 'first.example', label: 'First', naming: 'docker-hub' },
+      { host: 'second.example', label: 'Second' }
     ];
   } };
   const urls = [];
@@ -398,7 +398,7 @@ test('discarded upstream manifest errors release their response streams', async 
     return new Response(new ReadableStream({ cancel() { cancelled++; } }), { status: 504 });
   });
   for (const query of ['platforms?image=nginx', 'inspect?image=nginx', 'inspect?image=nginx:index']) {
-    const response = await request(`/api/${query}&source=mirror-gcr`);
+    const response = await request(`/api/${query}&source=mirror.gcr.io`);
     assert.equal(response.status, 504);
   }
   assert.equal(cancelled, 3);
@@ -406,15 +406,15 @@ test('discarded upstream manifest errors release their response streams', async 
 
 test('API errors retain distinct client, missing, and upstream statuses', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('missing', { status: 404 }));
-  assert.equal((await request('/api/inspect?image=nginx:latest&source=mirror-gcr')).status, 404);
-  const missingPlatform = await request('/api/platforms?image=nginx:latest&source=mirror-gcr');
+  assert.equal((await request('/api/inspect?image=nginx:latest&source=mirror.gcr.io')).status, 404);
+  const missingPlatform = await request('/api/platforms?image=nginx:latest&source=mirror.gcr.io');
   assert.equal(missingPlatform.status, 404);
   assert.match((await missingPlatform.json()).error, /404/);
   assert.equal((await request('/api/inspect?image=%21')).status, 400);
   assert.equal((await request('/api/inspect?image=..%2Fadmin')).status, 400);
   t.mock.restoreAll();
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline'); });
-  assert.equal((await request('/api/inspect?image=nginx:latest&source=mirror-gcr')).status, 502);
+  assert.equal((await request('/api/inspect?image=nginx:latest&source=mirror.gcr.io')).status, 502);
 });
 
 
@@ -423,20 +423,20 @@ test('digest blobs allow one-day browser caching while errors and upstream restr
   let upstream;
   t.mock.method(globalThis, 'fetch', async () => upstream);
   upstream = new Response('blob');
-  const cached = await request(path + '?source=mirror-gcr');
+  const cached = await request(path + '?source=mirror.gcr.io');
   assert.equal(cached.headers.get('cache-control'), 'private, max-age=86400');
   assert.equal(cached.body, upstream.body);
   upstream = new Response('bl', { status: 206, headers: { 'content-range': 'bytes 0-1/4' } });
-  const partial = await request(path + '?source=mirror-gcr', { headers: { range: 'bytes=0-1' } });
+  const partial = await request(path + '?source=mirror.gcr.io', { headers: { range: 'bytes=0-1' } });
   assert.equal(partial.status, 206);
   assert.equal(partial.headers.get('cache-control'), 'no-store');
   assert.equal(partial.headers.get('content-range'), 'bytes 0-1/4');
   upstream = new Response('blob', { headers:{ 'cache-control':'no-store' } });
-  assert.equal((await request(path + '?source=mirror-gcr')).headers.get('cache-control'),'no-store');
+  assert.equal((await request(path + '?source=mirror.gcr.io')).headers.get('cache-control'),'no-store');
   upstream = new Response('missing', { status:404 });
-  assert.equal((await request(path + '?source=mirror-gcr')).headers.get('cache-control'),null);
+  assert.equal((await request(path + '?source=mirror.gcr.io')).headers.get('cache-control'),null);
   upstream = new Response('manifest');
-  assert.equal((await request('/v2/library/nginx/manifests/latest?source=mirror-gcr')).headers.get('cache-control'),null);
+  assert.equal((await request('/v2/library/nginx/manifests/latest?source=mirror.gcr.io')).headers.get('cache-control'),null);
 });
 
 test('every GET API preserves explicit 405/Allow including HEAD without contacting upstream', async t => {
@@ -490,23 +490,22 @@ test('unexpected handler failures still use the shared JSON 500 response', async
 
 test('registry defaults come from config.js and JSON arrays or strings fully override them', async () => {
   const defaults = (await (await request('/api/sources')).json()).sources;
-  assert.deepEqual(defaults.map(({ id, label, host }) => ({ id, label, host })),
-    config.imageSources.map(({ id, label, url }) => ({ id, label, host: new URL(url).host })));
-  const custom = [{ id: 'custom-json', label: 'Custom JSON', url: 'https://custom.example', naming: 'native', requiresNamespace: true }];
+  assert.deepEqual(defaults, config.imageSources.map(source => ({ naming: 'native', requiresNamespace: false, ...source })));
+  const custom = [{ host: 'custom.example', label: 'Custom JSON', naming: 'native', requiresNamespace: true }];
   for (const value of [custom, JSON.stringify(custom)]) {
     const response = await worker.fetch(new Request('https://example.com/api/sources'), { ...env, IMAGE_SOURCES: value });
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).sources, [{ id: 'custom-json', label: 'Custom JSON', host: 'custom.example', naming: 'native', requiresNamespace: true }]);
+    assert.deepEqual((await response.json()).sources, [{ host: 'custom.example', label: 'Custom JSON', naming: 'native', requiresNamespace: true }]);
   }
 });
 
 test('invalid JSON source overrides fail instead of silently using defaults', async () => {
-  const source = { id: 'custom', label: 'Custom', url: 'https://upstream.example' };
+  const source = { host: 'upstream.example', label: 'Custom' };
   for (const value of [
-    [], {}, 'not json', 'null', [null], [source, { ...source, url: 'https://other.example' }],
-    ...['auto', '-invalid', 'x'.repeat(65)].map(id => [{ ...source, id }]),
+    [], {}, 'not json', 'null', [null], [source, { ...source, label: 'Duplicate' }],
+    ...['auto', '-invalid.example', 'x'.repeat(64) + '.example', 'a..example', 'a.example:65536', 'a.example:0', 'a.example:443', 'a_b.example'].map(host => [{ ...source, host }]),
     ...['http://upstream.example', 'https://upstream.example/path', 'https://user@upstream.example',
-      'https://upstream.example/?x=1'].map(url => [{ ...source, url }]),
+      'https://upstream.example/?x=1'].map(host => [{ ...source, host }]),
     [{ ...source, label: 42 }], [{ ...source, label: '  ' }]
   ]) {
     const response = await worker.fetch(new Request('https://example.com/api/sources'), { ...env, IMAGE_SOURCES: value });
@@ -518,8 +517,8 @@ test('invalid JSON source overrides fail instead of silently using defaults', as
 
 test('registry proxy propagates cancellation to automatic and selected sources', async t => {
   const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([
-    { id: 'one', label: 'One', url: 'https://one.example' },
-    { id: 'two', label: 'Two', url: 'https://two.example' }
+    { host: 'one.example', label: 'One' },
+    { host: 'two.example', label: 'Two' }
   ]) };
   let start;
   let started = new Promise(resolve => { start = resolve; });
@@ -528,7 +527,7 @@ test('registry proxy propagates cancellation to automatic and selected sources',
     signals.push(init.signal); start();
     init.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
   }));
-  for (const suffix of ['?source=one', '?source=auto']) {
+  for (const suffix of ['?source=one.example', '?source=auto']) {
     const controller = new AbortController();
     const pending = worker.fetch(new Request(`https://example.com/v2/library/nginx/manifests/latest${suffix}`, { signal: controller.signal }), sourceEnv);
     await started;
@@ -541,8 +540,8 @@ test('registry proxy propagates cancellation to automatic and selected sources',
 
 test('cancelling automatic source selection aborts every concurrent upstream attempt', async t => {
   const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([
-    { id: 'one', label: 'One', url: 'https://one.example' },
-    { id: 'two', label: 'Two', url: 'https://two.example' }
+    { host: 'one.example', label: 'One' },
+    { host: 'two.example', label: 'Two' }
   ]) };
   const signals = [];
   let bothStarted;
@@ -570,12 +569,12 @@ test('inspection counts each blob digest once and reports conflicting sizes as u
     if (new URL(url).pathname.includes('/blobs/')) return Response.json({ os: 'linux', architecture: 'amd64' });
     return Response.json({ schemaVersion: 2, config, layers: [layer, { ...layer, size: conflict ? 101 : 100 }] });
   });
-  let response = await request('/api/inspect?image=nginx:latest&source=mirror-gcr');
+  let response = await request('/api/inspect?image=nginx:latest&source=mirror.gcr.io');
   let data = await response.json();
   assert.equal(data.layers, 2);
   assert.equal(data.sizeBytes, 140);
   conflict = true;
-  response = await request('/api/inspect?image=nginx:latest&source=mirror-gcr');
+  response = await request('/api/inspect?image=nginx:latest&source=mirror.gcr.io');
   data = await response.json();
   assert.equal(data.sizeBytes, null);
 });
@@ -587,7 +586,7 @@ test('inspection reports unknown size for malformed layer descriptors', async t 
     ? Response.json({ os: 'linux', architecture: 'amd64' })
     : Response.json({ schemaVersion: 2, config, layers: [layer] }));
   for (layer of [null, { digest: 123, size: 10 }]) {
-    const response = await request('/api/inspect?image=nginx:latest&source=mirror-gcr');
+    const response = await request('/api/inspect?image=nginx:latest&source=mirror.gcr.io');
     assert.equal(response.status, 200);
     assert.equal((await response.json()).sizeBytes, null);
   }
@@ -600,7 +599,7 @@ test('download plans reject invalid blobs and preserve repeated layers in archiv
   t.mock.method(globalThis, 'fetch', async url => String(url).includes('/blobs/')
     ? Response.json({ os: 'linux', architecture: 'amd64' })
     : Response.json({ schemaVersion: 2, config, layers: [layer, extra] }));
-  const plan = () => request('/api/download-plan?image=nginx&source=mirror-gcr');
+  const plan = () => request('/api/download-plan?image=nginx&source=mirror.gcr.io');
   const response = await plan();
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual((await response.json()).layers, [layer, layer]);
@@ -630,9 +629,9 @@ test('cancelling metadata and download-plan requests aborts nested registry look
     });
   });
   for (const [current, path] of [
-    ['platform', '/api/platforms?image=nginx&source=mirror-gcr'],
-    ['inspect', '/api/inspect?image=nginx&source=mirror-gcr'],
-    ['plan', '/api/download-plan?image=nginx&source=mirror-gcr']
+    ['platform', '/api/platforms?image=nginx&source=mirror.gcr.io'],
+    ['inspect', '/api/inspect?image=nginx&source=mirror.gcr.io'],
+    ['plan', '/api/download-plan?image=nginx&source=mirror.gcr.io']
   ]) {
     mode = current; started = new Promise(resolve => { notify = resolve; });
     const controller = new AbortController();
@@ -644,8 +643,8 @@ test('cancelling metadata and download-plan requests aborts nested registry look
 
 test('automatic source selection releases discarded failure bodies', async t => {
   const sourceEnv = { ...env, IMAGE_SOURCES: JSON.stringify([
-    { id: 'miss', label: 'Miss', url: 'https://miss.example' },
-    { id: 'hit', label: 'Hit', url: 'https://hit.example' }
+    { host: 'miss.example', label: 'Miss' },
+    { host: 'hit.example', label: 'Hit' }
   ]) };
   let cancelled = false;
   t.mock.method(globalThis, 'fetch', async url => {
@@ -664,7 +663,7 @@ test('successful Registry authentication releases the discarded challenge body',
     if (calls++ === 0) return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 401, headers: { 'www-authenticate': 'Bearer realm="https://auth.example/token"' } });
     return Response.json({ schemaVersion: 2, manifests: [] });
   });
-  const response = await request('/api/platforms?image=nginx&source=mirror-gcr');
+  const response = await request('/api/platforms?image=nginx&source=mirror.gcr.io');
   assert.equal(response.status, 200);
   assert.equal(cancelled, true);
 });
@@ -684,7 +683,7 @@ test('platform resolution prefers exact matches and accepts variants only for ge
     ] });
     return Response.json({ schemaVersion: 2, config, layers: [layer] });
   });
-  const endpoint = platform => `/api/download-plan?image=nginx:latest&source=mirror-gcr&platform=${encodeURIComponent(platform)}`;
+  const endpoint = platform => `/api/download-plan?image=nginx:latest&source=mirror.gcr.io&platform=${encodeURIComponent(platform)}`;
   let resolved = await request(endpoint('linux/arm64'));
   assert.equal(resolved.status, 200);
   const plan = await resolved.json();
@@ -830,7 +829,7 @@ test('install asset proxies forward Range headers and keep 206/416 uncached', as
 
 test('automatic selection releases simultaneous successful losers and keeps the winner cancellable', async t => {
   const bindings = { ...env, IMAGE_SOURCES: ['miss', 'two', 'three'].map(id => ({
-    id, label: id, url: `https://${id}.example`
+    host: `${id}.example`
   })) };
   const signals = new Map(), cancelled = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -867,15 +866,15 @@ test('a malformed authentication response releases the discarded registry challe
       status: 401, headers: { 'www-authenticate': 'Bearer realm="https://auth.example/token"' }
     });
   });
-  const response = await request('/api/platforms?image=nginx&source=mirror-gcr');
+  const response = await request('/api/platforms?image=nginx&source=mirror.gcr.io');
   assert.equal(response.ok, false);
   assert.equal(cancelled, true);
 });
 
 test('unknown registry prefixes use only configured upstreams, in order, and keep the original tag and digest', async t => {
   const bindings = { ...env, IMAGE_SOURCES: [
-    { id: 'one', label: 'One', url: 'https://one.example', naming: 'docker-hub' },
-    { id: 'two', label: 'Two', url: 'https://two.example:5443' }
+    { host: 'one.example', label: 'One', naming: 'docker-hub' },
+    { host: 'two.example:5443', label: 'Two' }
   ] };
   const digest = 'sha256:' + 'a'.repeat(64);
   const config = { digest: 'sha256:' + 'b'.repeat(64), size: 5 };
@@ -894,11 +893,11 @@ test('unknown registry prefixes use only configured upstreams, in order, and kee
   const plan = await response.json();
   assert.equal(plan.image, image);
   assert.equal(plan.repository, 'team/app');
-  assert.equal(plan.source, 'two');
+  assert.equal(plan.source, 'two.example:5443');
   const path = '/v2/team/app/manifests/' + digest;
   assert.deepEqual(calls, [['one.example', path], ['two.example:5443', path], ['two.example:5443', '/v2/team/app/blobs/' + config.digest]]);
   calls.length = 0;
-  await get('inspect?image=' + encodeURIComponent(image) + '&source=two');
+  await get('inspect?image=' + encodeURIComponent(image) + '&source=two.example:5443');
   assert.deepEqual(calls[0], ['two.example:5443', path]);
   assert.equal((await (await get('sources')).json()).sources[1].host, 'two.example:5443');
   calls.length = 0;
@@ -911,8 +910,8 @@ test('unknown registry prefixes use only configured upstreams, in order, and kee
 
 test('configured docker.io is authoritative and a missing image never falls through to another source', async t => {
   const bindings = { ...env, IMAGE_SOURCES: [
-    { id: 'first', label: 'First', url: 'https://one.example' },
-    { id: 'hub', label: 'Hub', url: 'https://docker.io', naming: 'docker-hub' }
+    { host: 'one.example', label: 'First' },
+    { host: 'docker.io', label: 'Hub', naming: 'docker-hub' }
   ] };
   const calls = [];
   t.mock.method(globalThis, 'fetch', async url => { calls.push(String(url)); return new Response('', { status: 404 }); });
@@ -923,8 +922,8 @@ test('configured docker.io is authoritative and a missing image never falls thro
 
 test('a faster native nginx cannot displace a pending Docker Hub index', async t => {
   const bindings = { ...env, IMAGE_SOURCES: [
-    { id: 'native', label: 'Native', url: 'https://native.example' },
-    { id: 'hub', label: 'Hub', url: 'https://hub.example', naming: 'docker-hub' }
+    { host: 'native.example', label: 'Native' },
+    { host: 'hub.example', label: 'Hub', naming: 'docker-hub' }
   ] };
   const paths = [];
   let release, nativeSignal;
@@ -937,7 +936,7 @@ test('a faster native nginx cannot displace a pending Docker Hub index', async t
   });
   const response = await worker.fetch(new Request('https://example.com/api/platforms?image=nginx'), bindings);
   assert.deepEqual(paths, ['/v2/library/nginx/manifests/latest', '/v2/nginx/manifests/latest']);
-  assert.equal(response.headers.get('x-dockerboost-source'), 'hub');
+  assert.equal(response.headers.get('x-dockerboost-source'), 'hub.example');
   assert.equal(response.headers.get('x-dockerboost-fallback'), null);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(nativeSignal.aborted, true);
@@ -958,7 +957,7 @@ test('automatic manifest lookup releases standby after three seconds and times o
   await tick(350);
   await tick(2650);
   const fallback = await first;
-  assert.equal(fallback.headers.get('x-dockerboost-source'), 'k8s');
+  assert.equal(fallback.headers.get('x-dockerboost-source'), 'registry.k8s.io');
   assert.equal(fallback.headers.get('x-dockerboost-fallback'), '1');
   assert.ok(signals[0].aborted);
   available = false;
@@ -967,4 +966,36 @@ test('automatic manifest lookup releases standby after three seconds and times o
   await tick(5650);
   assert.equal((await second).status, 504);
   assert.ok(signals.every(signal => signal.aborted));
+});
+
+test('only configured hosts can select a registry and old IDs are rejected before fetch', async t => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  for (const source of ['mirror-gcr', 'other.example']) {
+    for (const path of [
+      '/api/platforms?image=nginx&source=' + source,
+      '/api/download-plan?image=nginx&source=' + source,
+      '/v2/r/' + source + '/library/nginx/manifests/latest',
+      '/v2/library/nginx/manifests/latest?source=' + source
+    ]) assert.equal((await request(path)).status, 400, path);
+  }
+  assert.equal(upstream.mock.callCount(), 0);
+  const catalog = await (await request('/api/sources')).json();
+  assert.ok(catalog.sources.every(item => item.host && !('id' in item) && !('url' in item)));
+  assert.equal((await request('/v2/r/mirror.gcr.io/library/nginx/manifests/latest')).status, 200);
+  assert.equal(upstream.mock.calls[0].arguments[0].href, 'https://mirror.gcr.io/v2/library/nginx/manifests/latest');
+});
+
+test('port-qualified hosts round-trip through Docker-compatible paths and API selectors', async t => {
+  const host = 'registry.example:5443';
+  const bindings = { IMAGE_SOURCES: [{ host }] };
+  const get = path => worker.fetch(new Request('https://proxy.example' + path), bindings);
+  const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json({ manifests: [] }));
+  const response = await get('/api/platforms?image=team/app:1&source=registry.example%3A5443');
+  assert.equal(response.headers.get('x-dockerboost-source'), host);
+  const path = '/v2/r/registry.example_5443/team/app/manifests/1';
+  assert.equal((await get(path + '?source=' + host)).status, 200);
+  assert.equal((await get(path + '?source=registry.example')).status, 400);
+  assert.equal((await get(path.replace('_5443', '_5444'))).status, 400);
+  assert.deepEqual(upstream.mock.calls.map(call => call.arguments[0].href),
+    Array(2).fill('https://registry.example:5443/v2/team/app/manifests/1'));
 });

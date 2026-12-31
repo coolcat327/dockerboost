@@ -64,7 +64,7 @@ export function createBatchSelection({ image, id, preferred, catalog, locale, me
       if (signal.aborted) return;
       resolved = result;
       sourceInfo.textContent = describeSource(result, locale());
-      sourceInfo.hidden = !result.address;
+      sourceInfo.hidden = false;
       sourceInfo.className = result.fallback ? 'source-warning' : '';
       platforms = result.platforms;
       if (!platforms.length) {

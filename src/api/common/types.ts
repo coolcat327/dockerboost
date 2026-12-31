@@ -1,14 +1,15 @@
 export interface Env {
-  IMAGE_SOURCES?: string | Partial<RegistrySource>[];
+  IMAGE_SOURCES?: string | RegistrySourceConfig[];
 }
 
 export type ApiEnv = { Bindings: Env };
 
 export type RegistrySource = {
-  id: string;
-  label: string;
-  url: string;
+  host: string;
+  label?: string;
   naming: 'docker-hub' | 'native';
   requiresNamespace: boolean;
   example?: string;
 };
+
+export type RegistrySourceConfig = Pick<RegistrySource, 'host'> & Partial<RegistrySource>;

@@ -21,16 +21,20 @@ Docker 接口的 `arch` 默认 `x86_64`，支持 `x86_64`、`aarch64`、`armhf`�
 
 | 路径 | 参数 | 返回与用途 |
 | --- | --- | --- |
-| `/api/sources` | 无 | JSON `{ sources: [...] }`：源 ID、名称、域名、仓库命名规则及示例；浏览器缓存 5 分钟，边缘缓存 1 小时 |
+| `/api/sources` | 无 | JSON `{ sources: [...] }`：域名、可选显示名、仓库命名规则及示例；浏览器缓存 5 分钟，边缘缓存 1 小时 |
 
 ### 拉取
 
 | 路径 | 参数 | 返回与用途 |
 | --- | --- | --- |
 | `/api/platforms` | `image`、`source` | 返回 Registry manifest/index；单架构镜像尽可能附加 `platforms` 字段 |
-| `/v2/*` | 可选 `source` | Registry 请求与 blob 流式透传，保留上游状态与响应；普通路径保留完整仓库名，`/v2/r/<source-id>/*` 明确指定源。旧的 `/v2/dkbst/` 前缀不再指定源 |
+| `/v2/*` | 可选 `source` | Registry 请求与 blob 流式透传，保留上游状态与响应；普通路径保留完整仓库名，`/v2/r/<host>/*` 明确指定源。旧的 `/v2/dkbst/` 前缀不再指定源 |
 
-镜像元数据接口要求提供 `image`，`source` 默认值为 `auto`。前端与 API 共用 `src/common/image-syntax.js` 解析镜像名和目标架构。
+镜像元数据接口要求提供 `image`，`source` 默认值为 `auto`。指定源时传入配置中的完整 `host`，例如 `source=mirror.gcr.io`。响应头、下载计划、分享链接及终端命令沿用同一值。未配置的源参数返回 400，不会作为上游地址发起请求。
+
+代理路径使用 `/v2/r/mirror.gcr.io/library/nginx/manifests/latest` 这样的格式。为满足 Docker 仓库路径语法，非默认端口仅在代理路径中用下划线分隔，例如 `registry.example.com:5443` 对应 `/v2/r/registry.example.com_5443/…`。同时提供路径和 `source` 时必须指向同一配置源。
+
+前端与 API 共用 `src/common/image-syntax.js` 解析镜像名和目标架构。
 
 | 输入 | 查询方式 |
 | --- | --- |
@@ -42,7 +46,7 @@ Docker 接口的 `arch` 默认 `x86_64`，支持 `x86_64`、`aarch64`、`armhf`�
 
 支持 `name@digest` 与 `name:tag@digest`，按摘要查询时仓库路径不含标签。查找同名镜像时保留命名空间、标签及摘要。终端下载计划使用原名称生成归档名与导入标签，`source` 和 `repository` 表示实际命中的源和上游仓库路径。
 
-`/api/platforms` 成功时通过 `X-DockerBoost-Source` 返回实际源 ID。存在 Docker Hub 候选源但自动选中了原生仓库时，另带 `X-DockerBoost-Fallback: 1`。响应使用 `Cache-Control: no-store`，页面自行控制架构查询结果的复用时间。
+`/api/platforms` 成功时通过 `X-DockerBoost-Source` 返回实际镜像源的 `host`。存在 Docker Hub 候选源但自动选中了原生仓库时，另带 `X-DockerBoost-Fallback: 1`。响应使用 `Cache-Control: no-store`，页面自行控制架构查询结果的复用时间。
 
 单架构清单的配置读取失败时，`/api/platforms` 返回原始清单，让客户端按需重试配置读取；请求取消仍会终止上游读取。
 
@@ -71,23 +75,21 @@ GET 接口使用其他方法返回 405（`Allow: GET`），未知 `/api/*` 返�
 
 ## 镜像源配置
 
-默认镜像源集中在根目录 `config.js` 的 `imageSources`。部署时可通过 `IMAGE_SOURCES` 完整覆盖列表，支持 JSON 类型的数组或包含数组的 JSON 字符串；未设置时使用默认配置，空数组或无效值会报错。源地址中的非默认端口保留在 `/api/sources` 的 `host` 字段中。源 ID 必须唯一，长度 1–64，只允许小写字母、数字和连字符，不能以连字符开头。`auto` 保留给自动选源。每个源包含 `id`、非空 `label` 和 HTTPS `url`（仅源地址，不含凭据、子路径、查询或片段），并可设置 `naming`（`docker-hub` 或 `native`）、`requiresNamespace`（是否要求 `owner/image`）及 `example`（输入框示例）。
+默认镜像源集中在根目录 `config.js` 的 `imageSources`。部署时可通过 `IMAGE_SOURCES` 完整覆盖列表，支持 JSON 类型的数组或包含数组的 JSON 字符串；未设置时使用默认配置，空数组或无效值会报错。每个源仅必填唯一的 `host`。填写小写 ASCII 域名或 IPv4 地址，可附加非默认端口，默认 HTTPS 端口 443 省略。支持 `localhost`，不接受协议、凭据、路径、查询串或片段。Worker 固定通过 HTTPS 访问配置源。`auto` 保留给自动选源。
 
-这些规则由 `/api/sources` 提供给前端，Worker 也按 `naming` 解析仓库路径。未设置时，`mirror-gcr` 使用 Docker Hub 命名，其余源使用原生路径，`requiresNamespace` 默认为 `false`。默认包含 `mirror.gcr.io`、`ghcr.io`、`quay.io`、`registry.k8s.io`、`registry.gitlab.com`、`mcr.microsoft.com` 与 `public.ecr.aws`。新增镜像源只需更新默认配置或覆盖变量，无需改 Worker 路由或前端源 ID 列表。`UPSTREAM_REGISTRY` 已移除，避免与源列表产生两个默认上游。
+可选字段包括显示名 `label`（省略时显示域名）、仓库命名规则 `naming`（默认 `native`，Docker Hub 镜像源设为 `docker-hub`）、`requiresNamespace`（默认 `false`，设为 `true` 时要求 `owner/image`）和输入示例 `example`。默认配置只有 `mirror.gcr.io` 使用 Docker Hub 命名。覆盖配置时需显式指定该规则。前端从 `/api/sources` 读取这些字段。
 
 配置值示例：
 
 ```json
 [
   {
-    "id": "my-mirror",
-    "label": "My Mirror",
-    "url": "https://registry.example.com",
+    "host": "registry.example.com",
     "naming": "docker-hub",
-    "requiresNamespace": false,
     "example": "nginx:latest"
-  }
+  },
+  { "host": "native.example.com:5443" }
 ]
 ```
 
-覆盖列表不会与默认源合并，前端通过 `/api/sources` 获取实际生效的名称与规则。
+升级时请将自定义 `IMAGE_SOURCES` 改为上述格式，重新生成引用旧源 ID 的链接和命令。

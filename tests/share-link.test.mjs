@@ -5,7 +5,7 @@ import { restoreSharedState } from '../src/client/common/share-link.js';
 const hashFor = (state) => `#${state.tab}?image=${encodeURIComponent(state.image)}&source=${encodeURIComponent(state.source)}&platform=${encodeURIComponent(state.platform)}`;
 
 test('readable shared hash restores tab, image, source, and platform', () => {
-  const state = { tab: 'download', image: 'team/nginx:test', source: 'mirror-gcr', platform: 'linux/arm64/v8' };
+  const state = { tab: 'download', image: 'team/nginx:test', source: 'mirror.gcr.io', platform: 'linux/arm64/v8' };
   assert.deepEqual(restoreSharedState(hashFor(state)), state);
   assert.deepEqual(restoreSharedState('#download?image=nginx&source=auto&platform=linux/amd64'), {
     tab: 'download', image: 'nginx', source: 'auto', platform: 'linux/amd64'
@@ -13,7 +13,7 @@ test('readable shared hash restores tab, image, source, and platform', () => {
 });
 
 test('share restore state accepts encoded docker input and platform values only within API bounds', () => {
-  const state = { tab: 'pull', image: 'docker pull nginx:latest', source: 'custom-1', platform: 'linux/arm64/v8' };
+  const state = { tab: 'pull', image: 'docker pull nginx:latest', source: 'custom.example:5443', platform: 'linux/arm64/v8' };
   assert.deepEqual(restoreSharedState(hashFor(state)), { ...state, image: 'nginx:latest' });
   assert.equal(restoreSharedState(hashFor({ ...state, platform: 'x'.repeat(129) })), null);
 });
@@ -21,8 +21,8 @@ test('share restore state accepts encoded docker input and platform values only 
 test('invalid or oversized shared state is ignored', () => {
   assert.equal(restoreSharedState(''), null);
   assert.equal(restoreSharedState('#share=%7Bbad'), null);
-  assert.equal(restoreSharedState(hashFor({ tab: 'setup', image: 'nginx', source: 'mirror-gcr', platform: '' })), null);
-  assert.equal(restoreSharedState(hashFor({ tab: 'pull', image: 'x'.repeat(513), source: 'mirror-gcr', platform: '' })), null);
+  assert.equal(restoreSharedState(hashFor({ tab: 'setup', image: 'nginx', source: 'mirror.gcr.io', platform: '' })), null);
+  assert.equal(restoreSharedState(hashFor({ tab: 'pull', image: 'x'.repeat(513), source: 'mirror.gcr.io', platform: '' })), null);
   assert.equal(restoreSharedState(hashFor({ tab: 'pull', image: 'nginx:latest', source: 'bad source', platform: '' })), null);
   assert.equal(restoreSharedState(hashFor({ tab: 'pull', image: 'nginx:latest', source: 'auto', platform: 'linux/arm64/bad/extra' })), null);
 });
@@ -101,5 +101,15 @@ test('single image shares normalize valid commands and reject ambiguous input', 
   for (const patch of [{ image: 'docker pull team/app:1&more+text#fragment' }, { image: 'owner//app' }, { image: '团队/nginx:测试' }, { tab: 'setup' }, { image: ' ' }, { image: 'x'.repeat(513) }, { source: '' },
     { source: 'auto/extra' }, { platform: 'linux' }, { platform: 'linux/arm64/v8/extra' }]) {
     assert.equal(encodeSelection({ ...valid, ...patch }), null);
+  }
+});
+
+test('manual source links use canonical hosts, never old IDs or URLs', async () => {
+  const { encodeSelection } = await import('../src/client/common/share-link.js');
+  const state = { tab: 'pull', image: 'team/app:1', source: 'registry.example:5443', platform: '' };
+  assert.deepEqual(restoreSharedState(encodeSelection(state)), state);
+  for (const source of ['mirror-gcr', 'a.example:65536', 'a.example:443', 'https://a.example', 'user@a.example', 'a.example/path']) {
+    assert.equal(encodeSelection({ ...state, source }), null);
+    assert.equal(restoreSharedState(hashFor({ ...state, source })), null);
   }
 });

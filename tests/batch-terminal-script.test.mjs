@@ -316,7 +316,7 @@ test('download-images.sh resumes truncated blobs with curl -C -, falls back on e
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'app:resume',repository:'library/app',source:'mirror-gcr',platform:'linux/amd64',filename:'app_resume_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'app:resume',repository:'library/app',source:'mirror.gcr.io',platform:'linux/amd64',filename:'app_resume_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
   process.exit(0);
 }
 fs.appendFileSync(process.env.LOG, JSON.stringify({ resume: args.includes('-C'), source: args.find(x => x.startsWith('source=')) }) + '\\n');
@@ -329,7 +329,7 @@ if (count === 1) {
 if (!args.includes('-C')) process.exit(99);
 fs.appendFileSync(out, '${fullPayload.slice(7)}');
 `, { mode: 0o755 });
-    const res1 = spawnSync('sh', [helper1, 'https://example.com', 'app:resume', 'linux/amd64', 'mirror-gcr'], {
+    const res1 = spawnSync('sh', [helper1, 'https://example.com', 'app:resume', 'linux/amd64', 'mirror.gcr.io'], {
       cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, COUNTER: join(dir, 'c1'), LOG: join(dir, 'l1') }
     });
     assert.equal(res1.status, 0, res1.stderr);
@@ -345,7 +345,7 @@ fs.appendFileSync(out, '${fullPayload.slice(7)}');
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'app:fallback',repository:'library/app',source:'mirror-gcr',platform:'linux/amd64',filename:'app_fallback_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'app:fallback',repository:'library/app',source:'registry.example:5443',platform:'linux/amd64',filename:'app_fallback_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
   process.exit(0);
 }
 fs.appendFileSync(process.env.LOG, JSON.stringify({ resume: args.includes('-C'), source: args.find(x => x.startsWith('source=')) }) + '\\n');
@@ -356,13 +356,13 @@ if (count === 2) { process.exit(33); } // Range not supported
 if (count === 3) { fs.writeFileSync(out, '${'X'.repeat(fullPayload.length)}'); process.exit(0); } // SHA-256 mismatch
 fs.writeFileSync(out, '${fullPayload}');
 `, { mode: 0o755 });
-    const res2 = spawnSync('sh', [helper2, 'https://example.com', 'app:fallback', 'linux/amd64', 'mirror-gcr'], {
+    const res2 = spawnSync('sh', [helper2, 'https://example.com', 'app:fallback', 'linux/amd64', 'registry.example:5443'], {
       cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, COUNTER: join(dir, 'c2'), LOG: join(dir, 'l2') }
     });
     assert.equal(res2.status, 0, res2.stderr);
     const log2 = (await readFile(join(dir, 'l2'), 'utf8')).trim().split('\n').map(JSON.parse);
     assert.deepEqual(log2.map(x => x.resume), [false, true, false, false]);
-    assert.deepEqual(log2.map(x => x.source), ['source=mirror-gcr', 'source=mirror-gcr', 'source=auto', 'source=auto']);
+    assert.deepEqual(log2.map(x => x.source), ['source=registry.example:5443', 'source=registry.example:5443', 'source=auto', 'source=auto']);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -380,7 +380,7 @@ test('download-images.sh completes large blobs across more than 5 forward-progre
 const fs = require('node:fs');
 const args = process.argv.slice(2), out = args[args.indexOf('-o') + 1], url = args.at(-1);
 if (url.endsWith('/api/download-plan')) {
-  fs.writeFileSync(out, JSON.stringify({image:'vllm:large',repository:'vllm/vllm-openai',source:'mirror-gcr',platform:'linux/amd64',filename:'vllm_large_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
+  fs.writeFileSync(out, JSON.stringify({image:'vllm:large',repository:'vllm/vllm-openai',source:'mirror.gcr.io',platform:'linux/amd64',filename:'vllm_large_linux_amd64.tar',config:{digest:'${fullDigest}',size:${fullPayload.length}},layers:[]}));
   process.exit(0);
 }
 const chunks = ${JSON.stringify(chunks)};
@@ -390,7 +390,7 @@ if (count > 0 && !args.includes('-C')) process.exit(99);
 fs.appendFileSync(out, chunks[count]);
 if (count + 1 < chunks.length) process.exit(18);
 `, { mode: 0o755 });
-    const result = spawnSync('sh', [helper, 'https://example.com', 'vllm:large', 'linux/amd64', 'mirror-gcr'], {
+    const result = spawnSync('sh', [helper, 'https://example.com', 'vllm:large', 'linux/amd64', 'mirror.gcr.io'], {
       cwd: dir, encoding: 'utf8',
       env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, COUNTER: join(dir, 'counter'), DOCKERBOOST_PROGRESS_RESET_BYTES: '16' }
     });

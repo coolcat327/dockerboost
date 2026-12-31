@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createImageSelection } from '../src/client/common/image-selection.js';
+import { createImageSelection, resolvePlatforms } from '../src/client/common/image-selection.js';
 import { restoreSharedState } from '../src/client/common/share-link.js';
 import { createSelectionStore } from '../src/client/common/selection-store.js';
 
@@ -36,8 +36,8 @@ test('pasted platform is retained and an unsupported choice is not silently chan
   globalThis.Option = class { constructor(textContent, value) { this.textContent = textContent; this.value = value; } };
   globalThis.window = { location: { host: 'proxy.test' } };
   globalThis.fetch = async url => url === '/api/sources'
-    ? { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) }
-    : { ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64', 'linux/arm64/v8'] }) };
+    ? { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) }
+    : { ok: true, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ platforms: ['linux/amd64', 'linux/arm64/v8'] }) };
   const store = createSelectionStore(), controls = panel();
   const locale = () => ({ waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', noPlatforms: 'None', unsupportedPlatforms: 'Unsupported' });
   const selection = createImageSelection({ panel: controls, locale, messages: () => ({ automatic: 'Auto' }), flash() {}, store });
@@ -65,8 +65,8 @@ test('a same-image paste immediately invalidates the other tab when the platform
   globalThis.Option = class { constructor(textContent, value) { this.textContent = textContent; this.value = value; } };
   globalThis.window = { location: { host: 'proxy.test' } };
   globalThis.fetch = async url => url === '/api/sources'
-    ? { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) }
-    : { ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64'] }) };
+    ? { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) }
+    : { ok: true, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ platforms: ['linux/amd64'] }) };
   const store = createSelectionStore(); store.update({ image: 'nginx', source: 'auto' });
   const first = panel(), second = panel();
   const options = { locale: () => ({ waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', noPlatforms: 'None', unsupportedPlatforms: 'Unsupported' }), messages: () => ({ automatic: 'Auto' }), flash() {}, store };
@@ -96,8 +96,8 @@ test('an explicitly shared unsupported platform stays unselected until the user 
   globalThis.Option = class { constructor(textContent, value) { this.textContent = textContent; this.value = value; } };
   globalThis.window = { location: { host: 'proxy.test' } };
   globalThis.fetch = async url => url === '/api/sources'
-    ? { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) }
-    : { ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64'] }) };
+    ? { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) }
+    : { ok: true, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ platforms: ['linux/amd64'] }) };
   const store = createSelectionStore();
   store.update({ image: 'nginx', platform: 'linux/arm64/v8', platformIntent: 'linux/arm64/v8' });
   const controls = panel();
@@ -118,8 +118,8 @@ test('failed platform lookup remains distinct from no platforms when the languag
   globalThis.Option = class { constructor(textContent, value) { this.textContent = textContent; this.value = value; } };
   globalThis.window = { location: { host: 'proxy.test' } };
   globalThis.fetch = async url => url === '/api/sources'
-    ? { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) }
-    : { ok: false, headers: { get: () => 'mirror-gcr' }, json: async () => ({ error: 'unavailable' }) };
+    ? { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) }
+    : { ok: false, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ error: 'unavailable' }) };
   let lang = { waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', noPlatforms: 'None', failedPlatforms: 'Failed' };
   const controls = panel();
   const selection = createImageSelection({ panel: controls, locale: () => lang, messages: () => ({ automatic: 'Auto' }), flash() {} });
@@ -142,9 +142,9 @@ test('composition waits for confirmation before sharing or querying an image', a
   globalThis.window = { location: { host: 'proxy.test' } };
   const requests = [];
   globalThis.fetch = async url => {
-    if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) };
+    if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) };
     requests.push(url);
-    return { ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64'] }) };
+    return { ok: true, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ platforms: ['linux/amd64'] }) };
   };
   const store = createSelectionStore();
   const options = { locale: () => ({ waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', noPlatforms: 'None' }), messages: () => ({ automatic: 'Auto' }), flash: () => {}, store };
@@ -181,10 +181,10 @@ test('shared image waits one second after typing and sends one platform request'
   globalThis.fetch = async (url) => {
     if (url === '/api/sources') {
       sourcesRequests++;
-      return { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) };
+      return { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) };
     }
     requests.push(url);
-    return { ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64'] }) };
+    return { ok: true, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ platforms: ['linux/amd64'] }) };
   };
   try {
     const store = createSelectionStore();
@@ -196,8 +196,8 @@ test('shared image waits one second after typing and sends one platform request'
     createImageSelection({ panel: secondPanel, ...options }).init();
     await new Promise(setImmediate);
     assert.equal(sourcesRequests, 1, 'both panels share one source catalog request');
-    assert.equal(firstPanel.source.options.some(option => option.value === 'mirror-gcr'), true);
-    assert.equal(secondPanel.source.options.some(option => option.value === 'mirror-gcr'), true);
+    assert.equal(firstPanel.source.options.some(option => option.value === 'mirror.gcr.io'), true);
+    assert.equal(secondPanel.source.options.some(option => option.value === 'mirror.gcr.io'), true);
 
     firstPanel.image.value = 'golang:ti';
     firstPanel.image.listeners.get('input')();
@@ -218,12 +218,12 @@ test('image selection state and requests belong to each tab', async () => {
   globalThis.window = { location: { host: 'proxy.test' } };
   globalThis.fetch = async (url) => {
     if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [
-      { id: 'mirror-gcr', label: 'Docker Hub', host: 'mirror.gcr.io' }, { id: 'ghcr', label: 'GitHub' }
+      { host: 'mirror.gcr.io', label: 'Docker Hub' }, { host: 'ghcr.io', label: 'GitHub' }
     ] }) };
     const selected = new URL(url, 'https://proxy.test').searchParams.get('source');
     return {
       ok: true,
-      headers: { get: () => selected === 'auto' ? 'mirror-gcr' : selected },
+      headers: { get: () => selected === 'auto' ? 'mirror.gcr.io' : selected },
       json: async () => ({ platforms: ['linux/amd64'] })
     };
   };
@@ -244,7 +244,7 @@ test('image selection state and requests belong to each tab', async () => {
     await firstPanel.image.listeners.get('input')();
     await new Promise((resolve) => setTimeout(resolve, 1050));
     assert.equal(first.current().platform, '');
-    assert.equal(first.current().resolvedSource, 'mirror-gcr');
+    assert.equal(first.current().resolvedSource, 'mirror.gcr.io');
     assert.equal(firstPanel.source.options[0].textContent, 'mirror.gcr.io');
     assert.equal(firstPanel.source.value, 'auto');
     assert.equal(second.current().image, '');
@@ -252,11 +252,11 @@ test('image selection state and requests belong to each tab', async () => {
     assert.equal(firstReady, 1);
     assert.equal(secondReady, 0);
 
-    firstPanel.source.value = 'ghcr';
+    firstPanel.source.value = 'ghcr.io';
     firstPanel.image.value = 'owner/image:1';
     firstPanel.source.listeners.get('change')();
     await new Promise(setImmediate);
-    assert.equal(first.current().resolvedSource, 'ghcr');
+    assert.equal(first.current().resolvedSource, 'ghcr.io');
     assert.equal(secondPanel.source.value, 'auto');
     assert.equal(second.current().resolvedSource, undefined, 'an idle panel has no resolved registry');
     assert.equal(secondReady, 0);
@@ -271,12 +271,12 @@ test('a selection group shares image, source, and platform choices', async () =>
   globalThis.window = { location: { host: 'proxy.test' } };
   globalThis.fetch = async (url) => {
     if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [
-      { id: 'mirror-gcr', label: 'Docker Hub' }
+      { host: 'mirror.gcr.io', label: 'Docker Hub' }
     ] }) };
     const requestedImage = new URL(url, 'https://proxy.test').searchParams.get('image');
     return {
       ok: true,
-      headers: { get: () => 'mirror-gcr' },
+      headers: { get: () => 'mirror.gcr.io' },
       json: async () => ({ platforms: requestedImage === 'alpine:3' ? ['linux/amd64'] : ['linux/amd64', 'linux/arm64'] })
     };
   };
@@ -308,9 +308,9 @@ test('a selection group shares image, source, and platform choices', async () =>
     assert.equal(pull.current().platform, '');
     assert.equal(download.current().platform, '');
 
-    pullPanel.source.value = 'mirror-gcr';
+    pullPanel.source.value = 'mirror.gcr.io';
     pullPanel.source.listeners.get('change')();
-    assert.equal(downloadPanel.source.value, 'mirror-gcr');
+    assert.equal(downloadPanel.source.value, 'mirror.gcr.io');
     assert.equal(separatePanel.source.value, 'auto');
     await new Promise((resolve) => setTimeout(resolve, 1050));
     assert.equal(download.current().platform, '');
@@ -347,11 +347,11 @@ test('a pending platform lookup applies the latest shared choice', async () => {
   let platformRequests = 0;
   const platformResponse = () => ({
     ok: true,
-    headers: { get: () => 'mirror-gcr' },
+    headers: { get: () => 'mirror.gcr.io' },
     json: async () => ({ platforms: ['linux/amd64', 'linux/arm64'] })
   });
   globalThis.fetch = async (url) => {
-    if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) };
+    if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) };
     platformRequests++;
     if (platformRequests === 1) return new Promise((resolve) => { resolveLookup = resolve; });
     return platformResponse();
@@ -391,14 +391,14 @@ test('initial shared state restores a nondefault source and platform after async
   let requestedSource;
   globalThis.fetch = async (url) => {
     if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [
-      { id: 'mirror-gcr', label: 'Docker Hub' }, { id: 'ghcr', label: 'GitHub' }
+      { host: 'mirror.gcr.io', label: 'Docker Hub' }, { host: 'ghcr.io', label: 'GitHub' }
     ] }) };
     requestedSource = new URL(url, 'https://proxy.test').searchParams.get('source');
-    return { ok: true, headers: { get: () => 'ghcr' }, json: async () => ({ platforms: ['linux/amd64', 'linux/arm64/v8'] }) };
+    return { ok: true, headers: { get: () => 'ghcr.io' }, json: async () => ({ platforms: ['linux/amd64', 'linux/arm64/v8'] }) };
   };
   try {
     const store = createSelectionStore();
-    store.update({ image: 'owner/image:latest', source: 'ghcr', platform: 'linux/arm64/v8' });
+    store.update({ image: 'owner/image:latest', source: 'ghcr.io', platform: 'linux/arm64/v8' });
     const panelState = panel();
     const selection = createImageSelection({ panel: panelState,
       locale: () => ({ waitingPlatforms: 'Waiting', loadingPlatforms: 'Loading', noPlatforms: 'None' }),
@@ -407,9 +407,9 @@ test('initial shared state restores a nondefault source and platform after async
     selection.init();
     await new Promise(setImmediate);
     await new Promise(setImmediate);
-    assert.equal(requestedSource, 'ghcr');
+    assert.equal(requestedSource, 'ghcr.io');
     assert.equal(selection.current().image, 'owner/image:latest');
-    assert.equal(selection.current().source, 'ghcr');
+    assert.equal(selection.current().source, 'ghcr.io');
     assert.equal(selection.current().platform, 'linux/arm64/v8');
   } finally { Object.assign(globalThis, original); }
 });
@@ -421,9 +421,9 @@ test('shared docker pull commands resolve the image and synchronize its normaliz
   globalThis.window = { location: { host: 'proxy.test' } };
   const requests = [];
   globalThis.fetch = async url => {
-    if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) };
+    if (url === '/api/sources') return { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) };
     requests.push(url);
-    return { ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64', 'linux/arm64/v8'] }) };
+    return { ok: true, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ platforms: ['linux/amd64', 'linux/arm64/v8'] }) };
   };
   const store = createSelectionStore();
   const shared = restoreSharedState('#pull?image=docker%20pull%20--platform%20linux/arm64%20nginx:latest&source=auto&platform=');
@@ -455,10 +455,10 @@ test('source catalog shares pending and successful requests and retries after fa
   await failure;
   const retry = store.lookupSources();
   assert.equal(calls, 2);
-  const data = { sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] };
+  const data = { sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] };
   resolveResponse(Response.json(data));
   assert.deepEqual(await retry, data);
-  store.update({ image: 'nginx:latest', source: 'mirror-gcr' });
+  store.update({ image: 'nginx:latest', source: 'mirror.gcr.io' });
   assert.equal(store.lookupSources(), retry, 'choice changes retain the source catalog');
   assert.equal(calls, 2);
 });
@@ -471,10 +471,10 @@ test('image selection retries source loading and disposal ignores pending resolu
   globalThis.fetch = async (url, options) => {
     if (url === '/api/sources') {
       if (++catalogCalls === 1) throw new Error('offline');
-      return { ok: true, json: async () => ({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] }) };
+      return { ok: true, json: async () => ({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] }) };
     }
     platformSignal = options.signal;
-    return new Promise(resolve => { release = () => resolve({ ok: true, headers: { get: () => 'mirror-gcr' }, json: async () => ({ platforms: ['linux/amd64'] }) }); });
+    return new Promise(resolve => { release = () => resolve({ ok: true, headers: { get: () => 'mirror.gcr.io' }, json: async () => ({ platforms: ['linux/amd64'] }) }); });
   };
   try {
     const store = createSelectionStore(); store.update({ image: 'nginx:latest' });
@@ -504,12 +504,12 @@ test('reparsing refetches platforms after success or failure while preserving ca
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url === '/api/sources') {
       catalogs++;
-      return Response.json({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub' }] });
+      return Response.json({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub' }] });
     }
     requests.push({ url, options });
     if (requests.length === 2) return Response.json({ error: 'temporarily unavailable' }, { status: 503 });
     return Response.json({ platforms: requests.length === 1 ? ['linux/amd64', 'linux/arm64/v8'] : ['linux/arm64/v8', 'linux/arm64/v9'] },
-      { headers: { 'x-dockerboost-source': 'mirror-gcr' } });
+      { headers: { 'x-dockerboost-source': 'mirror.gcr.io' } });
   });
   const store = createSelectionStore();
   store.update({ image: 'nginx:latest', platform: 'linux/arm64/v8' });
@@ -586,9 +586,9 @@ test('batch rows share the source catalog but resolve images independently', asy
   t.mock.method(globalThis, 'fetch', async url => {
     urls.push(url);
     return url === '/api/sources'
-      ? Response.json({ sources: [{ id: 'mirror-gcr', label: 'Docker Hub', naming: 'docker-hub' }] })
+      ? Response.json({ sources: [{ host: 'mirror.gcr.io', label: 'Docker Hub', naming: 'docker-hub' }] })
       : Response.json({ platforms: [url.includes('nginx') ? 'linux/amd64' : 'linux/arm64'] },
-        { headers: { 'x-dockerboost-source': 'mirror-gcr' } });
+        { headers: { 'x-dockerboost-source': 'mirror.gcr.io' } });
   });
   const catalog = createSelectionStore();
   const [first, second] = await Promise.all(['nginx', 'redis'].map(async image => {
@@ -598,7 +598,7 @@ test('batch rows share the source catalog but resolve images independently', asy
   assert.equal(urls.filter(url => url === '/api/sources').length, 1);
   assert.deepEqual(first.platforms, ['linux/amd64']);
   assert.deepEqual(second.platforms, ['linux/arm64']);
-  assert.equal(first.image.accelerated, 'proxy.test/r/mirror-gcr/library/nginx:latest');
+  assert.equal(first.image.accelerated, 'proxy.test/r/mirror.gcr.io/library/nginx:latest');
   assert.equal(second.image.repository, 'library/redis');
   assert.equal(catalog.snapshot().image, '');
 });
@@ -616,14 +616,15 @@ test('batch platform changes while loading, failed lookups and removal stay loca
   t.mock.method(globalThis, 'fetch', (url, options) => new Promise(resolve => pending.push({ resolve, options })));
   const row = createBatchSelection({
     image: 'nginx', id: 'row', preferred: 'linux/amd64',
-    catalog: { lookupSources: async () => ({ sources: [] }) },
+    catalog: { lookupSources: async () => ({ sources: [{ host: 'mirror.gcr.io' }] }) },
     locale: () => ({ loadingPlatforms: 'loading', failedPlatforms: 'failed' }),
     messages: () => ({ architecture: 'Platform' }), changed: state => changes.push(state)
   });
   const load = row.load();
   row.choose('linux/arm64');
   await new Promise(setImmediate);
-  pending[0].resolve(Response.json({ platforms: ['linux/amd64', 'linux/arm64/v8'] }));
+  pending[0].resolve(Response.json({ platforms: ['linux/amd64', 'linux/arm64/v8'] },
+    { headers: { 'x-dockerboost-source': 'mirror.gcr.io' } }));
   await load;
   assert.equal(changes.at(-1).platform, 'linux/arm64/v8');
   row.choose('');
@@ -681,8 +682,8 @@ test('qualified names override form preferences and both panels refresh the same
   globalThis.Option = class { constructor(textContent, value) { Object.assign(this, { textContent, value }); } };
   globalThis.window = { location: { host: 'proxy.test' } };
   const sources = [
-    { id: 'one', label: 'One', host: 'one.example', naming: 'docker-hub' },
-    { id: 'two', label: 'Two', host: 'two.example', naming: 'native' }
+    { host: 'one.example', label: 'One', naming: 'docker-hub' },
+    { host: 'two.example', label: 'Two', naming: 'native' }
   ];
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -690,10 +691,10 @@ test('qualified names override form preferences and both panels refresh the same
     const params = new URL(url, 'https://proxy.test').searchParams;
     calls.push([params.get('image'), params.get('source'), init.cache]);
     return Response.json({ platforms: [calls.length === 1 ? 'linux/amd64' : 'linux/arm64'] },
-      { headers: { 'x-dockerboost-source': 'two' } });
+      { headers: { 'x-dockerboost-source': 'two.example' } });
   });
   const store = createSelectionStore();
-  store.update({ image: 'unlisted.example/team/app:1', source: 'one' });
+  store.update({ image: 'unlisted.example/team/app:1', source: 'one.example' });
   const make = () => {
     const controls = panel();
     const selection = createImageSelection({ panel: controls, store, locale: () => ({}), messages: () => ({ automatic: 'Auto' }), flash() {} });
@@ -705,7 +706,7 @@ test('qualified names override form preferences and both panels refresh the same
   assert.deepEqual(calls, [['unlisted.example/team/app:1', 'auto', undefined]]);
   assert.equal(a.controls.source.disabled, true);
   assert.equal(a.controls.source.options[0].textContent, 'two.example');
-  assert.equal(a.selection.resolve().accelerated, 'proxy.test/r/two/team/app:1');
+  assert.equal(a.selection.resolve().accelerated, 'proxy.test/r/two.example/team/app:1');
   assert.equal(b.selection.resolve().original, 'unlisted.example/team/app:1');
   a.controls.architecture.value = 'linux/amd64';
   a.controls.architecture.listeners.get('change')();
@@ -722,9 +723,9 @@ test('qualified names override form preferences and both panels refresh the same
   }
   store.update({ image: 'two.example/team/app', platformIntent: '' });
   await a.selection.recheck();
-  assert.equal(calls.at(-1)[1], 'two');
-  assert.equal(a.controls.source.value, 'two');
-  assert.equal(b.controls.source.value, 'two');
+  assert.equal(calls.at(-1)[1], 'two.example');
+  assert.equal(a.controls.source.value, 'two.example');
+  assert.equal(b.controls.source.value, 'two.example');
 });
 
 test('bulk menu only offers discovered platforms and never selects the first one', async t => {
@@ -765,5 +766,13 @@ test('current platform metadata expires by reference and uses a shorter fallback
     await store.lookupPlatforms(url);
     assert.equal(fetch.mock.callCount(), 2);
     fetch.mock.restore();
+  }
+});
+
+test('only a configured winner matching the request can produce an accelerated reference', async () => {
+  const sources = [{ host: 'one.example' }, { host: 'two.example' }];
+  for (const [requested, source] of [['auto', null], ['auto', 'other.example'], ['one.example', 'two.example']]) {
+    const lookup = async () => ({ ok: true, source, manifest: { platforms: ['linux/amd64'] } });
+    await assert.rejects(resolvePlatforms('nginx', sources, requested, new AbortController().signal, false, lookup), /镜像源/);
   }
 });

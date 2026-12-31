@@ -191,7 +191,7 @@ test('worker resumes interrupted layers via HTTP 206 without redownloading compl
 
   await import(`../src/client/features/download/image-export-worker.js?resume=${Date.now()}`);
   const done = new Promise(resolve => { finish = resolve; });
-  handler({ data: { repository: 'library/app', reference: 'latest', repoTag: 'app:latest', source: 'mirror-gcr', platform: 'linux/amd64', filename: 'app.tar', version: 'test', directory, retryDelays: [0, 0, 0] } });
+  handler({ data: { repository: 'library/app', reference: 'latest', repoTag: 'app:latest', source: 'mirror.gcr.io', platform: 'linux/amd64', filename: 'app.tar', version: 'test', directory, retryDelays: [0, 0, 0] } });
   const outcome = await done;
   assert.equal(outcome.ok, true, outcome.error);
   assert.equal(blobCalls.get('stable'), 1, 'completed layer must not be redownloaded');
@@ -273,10 +273,10 @@ test('worker falls back cleanly on HTTP 200 without Range, corrupted resume dige
     return new Response(layerText, { status: 200 });
   });
   done = new Promise(resolve => { finish = resolve; });
-  handler({ data: { repository: 'library/app', reference: 'latest', repoTag: 'app:latest', source: 'mirror-gcr', platform: 'linux/amd64', filename: 'app.tar', version: 'test', directory, retryDelays: [0, 0, 0, 0] } });
+  handler({ data: { repository: 'library/app', reference: 'latest', repoTag: 'app:latest', source: 'mirror.gcr.io', platform: 'linux/amd64', filename: 'app.tar', version: 'test', directory, retryDelays: [0, 0, 0, 0] } });
   outcome = await done;
   assert.equal(outcome.ok, true, outcome.error);
-  assert.deepEqual(seenSources, ['mirror-gcr', 'mirror-gcr', 'auto']);
+  assert.deepEqual(seenSources, ['mirror.gcr.io', 'mirror.gcr.io', 'auto']);
   assert.ok(progress.some((bytes, index) => bytes === config.size && progress[index - 1] > bytes));
   assert.equal(progress.at(-1), config.size + layer.size);
   assert.ok(progress.every(bytes => bytes <= config.size + layer.size));

@@ -1,6 +1,6 @@
 import { copyText } from './clipboard.js';
 import { parsePastedPull } from './image-input.js';
-import { sourceIdPattern, splitImageReference, validPlatform } from '../../common/image-syntax.js';
+import { validRegistryHost, splitImageReference, validPlatform } from '../../common/image-syntax.js';
 
 export const queueSharePrefix = '#download-batch?';
 export const installSharePrefix = '#install?';
@@ -9,7 +9,7 @@ export const maxFragmentLength = 64 * 1024;
 
 function selectionParameters({ tab, image, source, platform }) {
   if (!['pull', 'download'].includes(tab) || typeof image !== 'string' || image.length > 512
-    || typeof source !== 'string' || !sourceIdPattern.test(source)
+    || (source !== 'auto' && !validRegistryHost(source))
     || (platform !== '' && !validPlatform(platform))) return null;
   let pasted;
   try { pasted = parsePastedPull(image); } catch { return null; }

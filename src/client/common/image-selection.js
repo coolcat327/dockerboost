@@ -21,18 +21,19 @@ function platformsFromManifest(manifest) {
 
 export async function resolvePlatforms(value, sources, source, signal, refresh, lookup = fetchPlatforms) {
   const parsed = imageTarget(value, sources, { preferred: source });
-  const requested = parsed.source;
+  const requested = parsed.pinned?.host ?? 'auto';
   const url = `/api/platforms?image=${encodeURIComponent(parsed.original)}&source=${encodeURIComponent(requested)}`;
   const options = { refresh, signal };
   const result = await lookup(url, options);
   signal.throwIfAborted();
   const { manifest } = result;
   if (!result.ok) throw new Error(manifest.error || '无法读取镜像架构');
-  const resolvedSource = result.source || requested;
-  const resolvedImage = imageReference(value, { source: resolvedSource, mirrorHost: window.location.host, sources });
+  const registry = parsed.pinned ?? sources.find(item => item.host === result.source);
+  if (!registry || registry.host !== result.source) throw new Error('镜像源与查询结果不一致');
+  const image = imageReference(parsed, registry, window.location.host);
   let platforms = Array.isArray(manifest.platforms) ? manifest.platforms : platformsFromManifest(manifest);
   if (!platforms.length && !Array.isArray(manifest.manifests) && manifest.config?.digest) {
-    const configResponse = await fetch(`/v2/${resolvedImage.repository}/blobs/${manifest.config.digest}?source=${encodeURIComponent(resolvedSource)}`, { signal });
+    const configResponse = await fetch(`/v2/${image.repository}/blobs/${manifest.config.digest}?source=${encodeURIComponent(image.source)}`, { signal });
     if (!configResponse.ok) {
       void configResponse.body?.cancel().catch(() => {});
       throw new Error(`无法读取镜像配置 (${configResponse.status})`);
@@ -41,18 +42,15 @@ export async function resolvePlatforms(value, sources, source, signal, refresh, 
     signal.throwIfAborted();
     platforms = platformsFromManifest({ manifests: [{ platform: config }] });
   }
-  const actual = sources.find(item => item.id === resolvedSource);
-  const host = actual?.host || actual?.label;
   const unknownHost = parsed.host && parsed.host !== 'docker.io' && requested === 'auto';
-  return { manifest, platforms: [...new Set(platforms.filter(validPlatform))], image: resolvedImage,
-    requested, qualified: !!parsed.host, fallback: result.fallback || !!unknownHost,
-    host, address: host ? host + '/' + resolvedImage.upstream : '' };
+  return { manifest, platforms: [...new Set(platforms.filter(validPlatform))], image,
+    requested, qualified: !!parsed.host, fallback: result.fallback || !!unknownHost };
 }
 
 export function describeSource(result, locale) {
-  if (!result?.address) return '';
+  if (!result) return '';
   const warning = result.fallback ? ' · ' + locale.checkSource : '';
-  return locale.currentImage + ' ' + result.address + warning;
+  return locale.currentImage + ' ' + result.image.source + '/' + result.image.upstream + warning;
 }
 
 const INPUT_IDLE_MS = 1000;
@@ -72,10 +70,10 @@ export function createImageSelection({
 
   function renderSources() {
     const selected = result?.requested ?? store.snapshot().source;
-    const resolved = selected === 'auto' ? result?.host : '';
+    const resolved = selected === 'auto' ? result?.image.source : '';
     const automatic = resolved || messages().automatic;
     source.title = resolved ? messages().automatic + ' · ' + describeSource(result, locale()) : '';
-    const options = [new Option(automatic, 'auto'), ...(sources || []).map(item => new Option(item.label, item.id))];
+    const options = [new Option(automatic, 'auto'), ...(sources || []).map(item => new Option(item.label || item.host, item.host))];
     if (!options.some(item => item.value === selected)) {
       const unavailable = new Option(sources ? `${selected} · ${locale().sourceUnavailable}` : selected, selected);
       unavailable.disabled = true;
@@ -84,7 +82,7 @@ export function createImageSelection({
     source.replaceChildren(...options);
     source.value = selected;
     source.disabled = !!result?.qualified;
-    const example = sources?.find(item => item.id === selected)?.example;
+    const example = sources?.find(item => item.host === selected)?.example;
     image.placeholder = example || (selected === 'auto' ? 'nginx:latest' : 'namespace/image:tag');
   }
 

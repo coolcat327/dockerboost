@@ -120,7 +120,7 @@ See the guide for prerequisites, debugging entry points, and individual checks. 
 
 ## Deployment
 
-Install dependencies first. Set public page settings and default image sources in `config.js`. Platform settings live in `wrangler.jsonc` and `edgeone.json`.
+Install dependencies first. Set public page settings and default image sources in `config.js`. Platform settings live in `wrangler.jsonc` and `edgeone.json`. Custom registries use the [`host` field](docs/api.md#镜像源配置). When upgrading, update `IMAGE_SOURCES` and regenerate links and commands that use old source IDs.
 
 ### Cloudflare Workers
 

@@ -90,7 +90,7 @@ download_image() {
     select(length == 1) | .[0]
     | select((.image | type == "string" and length > 0)
       and (.repository | matches("^[a-zA-Z0-9._/-]+\\z"))
-      and (.source | matches("^[a-z0-9-]+\\z"))
+      and (.source | matches("^[a-z0-9][a-z0-9.-]*(:[1-9][0-9]{0,4})?\\z"))
       and (.platform | matches("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+(/[a-zA-Z0-9._-]+)?\\z"))
       and (.filename | matches("^[a-zA-Z0-9._-]+[.]tar\\z") and length <= 240)
       and (.layers | type == "array"))

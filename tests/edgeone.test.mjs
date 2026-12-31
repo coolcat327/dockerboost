@@ -26,9 +26,9 @@ for (const entry of ['edge-functions/api/index.ts', 'edge-functions/api/[[path]]
 
 test('EdgeOne preserves environment overrides and streams Registry ranges without buffering', async t => {
   const { onRequest } = await load('src/api/platforms/edgeone.ts');
-  const env = { IMAGE_SOURCES: JSON.stringify([{ id: 'custom', label: 'Custom', url: 'https://registry.example', naming: 'native' }]) };
+  const env = { IMAGE_SOURCES: JSON.stringify([{ host: 'registry.example', label: 'Custom', naming: 'native' }]) };
   const catalog = await onRequest({ request: new Request('https://edge.example/api/sources'), env });
-  assert.equal((await catalog.json()).sources[0].id, 'custom');
+  assert.equal((await catalog.json()).sources[0].host, 'registry.example');
   let streamController;
   const body = new ReadableStream({ start(controller) { streamController = controller; } });
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -37,7 +37,7 @@ test('EdgeOne preserves environment overrides and streams Registry ranges withou
     return new Response(body, { status: 206, headers: { 'content-range': 'bytes 0-3/100', 'content-type': 'application/octet-stream' } });
   });
   const digest = 'a'.repeat(64);
-  const response = await onRequest({ request: new Request(`https://edge.example/v2/test/blobs/sha256:${digest}?source=custom`, { headers: { range: 'bytes=0-3' } }), env });
+  const response = await onRequest({ request: new Request(`https://edge.example/v2/test/blobs/sha256:${digest}?source=registry.example`, { headers: { range: 'bytes=0-3' } }), env });
   assert.equal(response.status, 206);
   assert.equal(response.headers.get('content-range'), 'bytes 0-3/100');
   // The handler returned before the upstream produced or completed its body.

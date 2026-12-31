@@ -3,7 +3,7 @@
 /**
  * @type {{
  *   site: { author: string, links: Record<string, string> },
- *   imageSources: import('./src/api/common/types').RegistrySource[]
+ *   imageSources: import('./src/api/common/types').RegistrySourceConfig[]
  * }}
  */
 export const config = {
@@ -26,61 +26,12 @@ export const config = {
     },
   },
   imageSources: [
-    {
-      "id": "mirror-gcr",
-      "label": "mirror.gcr.io",
-      "url": "https://mirror.gcr.io",
-      "naming": "docker-hub",
-      "requiresNamespace": false,
-      "example": "nginx:latest"
-    },
-    {
-      "id": "ghcr",
-      "label": "ghcr.io",
-      "url": "https://ghcr.io",
-      "naming": "native",
-      "requiresNamespace": true,
-      "example": "owner/image:tag"
-    },
-    {
-      "id": "quay",
-      "label": "quay.io",
-      "url": "https://quay.io",
-      "naming": "native",
-      "requiresNamespace": true,
-      "example": "org/image:tag"
-    },
-    {
-      "id": "k8s",
-      "label": "registry.k8s.io",
-      "url": "https://registry.k8s.io",
-      "naming": "native",
-      "requiresNamespace": false,
-      "example": "pause:3.10"
-    },
-    {
-      "id": "gitlab",
-      "label": "registry.gitlab.com",
-      "url": "https://registry.gitlab.com",
-      "naming": "native",
-      "requiresNamespace": true,
-      "example": "group/project/image:tag"
-    },
-    {
-      "id": "mcr",
-      "label": "mcr.microsoft.com",
-      "url": "https://mcr.microsoft.com",
-      "naming": "native",
-      "requiresNamespace": true,
-      "example": "dotnet/aspnet:8.0"
-    },
-    {
-      "id": "ecr-public",
-      "label": "public.ecr.aws",
-      "url": "https://public.ecr.aws",
-      "naming": "native",
-      "requiresNamespace": true,
-      "example": "namespace/image:tag"
-    }
+    { host: 'mirror.gcr.io', naming: 'docker-hub', example: 'nginx:latest' },
+    { host: 'ghcr.io', requiresNamespace: true, example: 'owner/image:tag' },
+    { host: 'quay.io', requiresNamespace: true, example: 'org/image:tag' },
+    { host: 'registry.k8s.io', example: 'pause:3.10' },
+    { host: 'registry.gitlab.com', requiresNamespace: true, example: 'group/project/image:tag' },
+    { host: 'mcr.microsoft.com', requiresNamespace: true, example: 'dotnet/aspnet:8.0' },
+    { host: 'public.ecr.aws', requiresNamespace: true, example: 'namespace/image:tag' },
   ]
 };
