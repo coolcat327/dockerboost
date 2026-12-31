@@ -5,16 +5,26 @@ import { buildVersion, staticAssetUrl } from '../../../common/download-cache-pol
 import { shellQuote } from '../../../common/shell-quote.js';
 import { createDownloadProgress } from '../../../common/download-progress.js';
 import { downloadBundle } from '../download.js';
-import { bundlePlan, terminalConfiguration, createPlan, templateDefaults } from './bundle.js';
+import { bundlePlan, terminalConfiguration, createPlan, templateDefaults, validToken } from './bundle.js';
 import { expandNodes, ipv4, network } from './nodes.js';
+import { importBundle, exportBundle } from './repack.js';
+import { bindGroups } from './groups.js';
 import { shareInstallConfig } from '../share.js';
 import { messages } from '../messages.js';
 import { packageTree } from '../package-tree.js';
 
 const labels = {
+  importTar: ['导入旧安装包', 'Import existing TAR'], leave: ['退出导入', 'Exit import'],
+  checking: ['正在本地校验安装包', 'Checking archive locally'], cancel: ['取消导入', 'Cancel import'],
+  badTar: ['导入失败。请使用完整、配置有效的 DockerBoost K3s 离线 TAR 包。', 'Import failed. Select an intact DockerBoost K3s TAR with valid settings.'],
+  repack: ['导出新包', 'Export TAR'],
+  localNote: ['已导入原包，版本和架构已固定。扩容时请保留当前集群的有效 Token，只追加节点。', 'Archive imported. Versions and architecture are locked. To expand, keep the active cluster token and append nodes only.'],
+  token: ['集群 Token（可选）', 'Cluster token (optional)'],
+  tokenPlaceholder: ['8–512 位，留空生成 8 位', '8–512, blank for 8'],
+  invalidToken: ['Token 需为 8–512 个字符，仅支持英文字母、数字和 . _ : + / @ = -', 'Use 8–512 letters (A–Z, a–z), digits or . _ : + / @ = -'],
   base: ['基础配置', 'Basic settings'], inventory: ['节点清单', 'Node inventory'],
-  help: ['每行填写 名称|IPv4|角色。用 {001} 为地址段连续编号，多个地址用逗号分隔。server-init 只填一个地址。',
-    'Use name|IPv4|role per line. Use {001} to number ranges and commas to separate IPs. Give server-init one address.'],
+  help: ['分组生成 k3s-分组-编号，或直接按 名称|IPv4|角色 编辑。用 {001} 为地址段连续编号，多个地址用逗号分隔。server-init 只填一个地址。',
+    'Groups generate k3s-group-number. Edit name|IPv4|role directly as needed. Use {001} to number ranges and commas to separate IPs. Give server-init one address.'],
   preview: ['展开预览', 'Expanded nodes'], total: ['节点总数', 'Total nodes'],
   even: ['高可用建议至少 3 台 Server，数量为奇数。', 'For HA use an odd number of servers, at least 3.'],
   cluster: ['集群配置', 'Cluster settings'],
@@ -25,13 +35,12 @@ const labels = {
   helmUnavailable: ['分享的 Helm 版本已不可用，请重新选择。', 'Shared Helm release unavailable. Choose another option.'],
   nodes: ['nodes.conf · 紧凑配置', 'nodes.conf · Compact inventory'],
   endpoint: ['集群接入地址（可选）', 'Cluster endpoint (optional)'],
-  endpointHint: ['留空自动使用首台 Server IP', 'Leave blank to use the first server’s IP'],
-  dir: ['数据目录', 'Data directory'], days: ['期望证书有效期（天）', 'Requested certificate days'],
-  daysHint: ['以实际签发的证书有效期为准。', 'Actual certificate lifetime may vary.'],
+  endpointHint: ['留空用首台 Server IP', 'Default: first server IP'],
+  dir: ['数据目录', 'Data directory'], days: ['证书有效期（天）', 'Certificate lifetime (days)'],
   pod: ['Pod 网段', 'Pod CIDR'], service: ['Service 网段', 'Service CIDR'],
   traefik: ['Traefik', 'Traefik'], servicelb: ['ServiceLB', 'ServiceLB'],
   storage: ['本地存储', 'Local storage'], metrics: ['资源指标', 'Metrics server'],
-  snapshots: ['etcd 定时快照', 'Scheduled etcd snapshots'], hours: ['快照间隔（小时）', 'Snapshot interval (hours)'],
+  snapshots: ['etcd 定时快照', 'etcd snapshots'], hours: ['快照间隔（小时）', 'Interval (hours)'],
   retention: ['保留快照数', 'Snapshots to retain'],
   invalid: ['请按示例填写节点名、IPv4 和角色。', 'Check the node name, IPv4 and role on each line.'],
   duplicate: ['节点名和 IPv4 不能重复。', 'Node names and IPs must be unique.'],
@@ -43,12 +52,13 @@ const labels = {
   ip: ['请输入 IPv4 地址。', 'Enter an IPv4 address.'],
   cidr: ['请填写有效的 IPv4 网络地址，Pod 至少 /24，Service 至少 /28。', 'Enter an IPv4 network of at least /24 for pods or /28 for services.'],
   overlap: ['两个网段不能重叠。', 'Network ranges must not overlap.'],
-  downloadNote: ['同一集群只下载一次。', 'Download once per cluster.'],
-  tokenNote: ['所有节点共用该包。每次下载都会在下载端生成新令牌，请妥善保管离线包。', 'Distribute the same archive to all nodes. Each download generates a new token locally. Keep the archive secure.'],
+  downloadNote: ['首次部署时，所有节点共用同一份安装包。', 'Use the same archive for all nodes when creating a cluster.'],
+  tokenNote: ['请妥善保存原包。扩容时点击「导入旧安装包」，追加节点后导出新包，即可沿用原令牌。',
+    'Keep the original archive secure. To add nodes, select “Import existing TAR”, append the nodes and export a new TAR. This keeps the original token.'],
   deploy: ['首次部署', 'New cluster'],
   deployHint: ['进入解包后的 k3s-offline，核对配置，依次在 server-init、其余 Server 和 Agent 执行', 'Open the extracted k3s-offline directory, review both configs and run on server-init, remaining servers and agents in order:'],
   expand: ['集群扩容与配置管理', 'Expansion and configuration'],
-  expandHint: ['保留原令牌，在 nodes.conf 末尾追加节点，再运行', 'Keep the original token, append nodes to nodes.conf and run'],
+  expandHint: ['导入可信的旧安装包，追加节点后导出。也可在解包目录保留原令牌，追加节点后运行', 'Import a trusted archive, append nodes and export. Alternatively, keep the token, append nodes in nodes.conf and run'],
   expandDetail: ['重新打包，仅在新增节点安装。也可用此脚本管理多套集群配置。', 'to rebuild the archive. Install only on new nodes. The script also manages multiple cluster configurations.'],
   yes: ['启用', 'Enabled'], no: ['禁用', 'Disabled'], share: ['分享', 'Share'], retry: ['重试版本加载', 'Retry versions'],
   download: ['下载', 'Download'], stop: ['停止下载', 'Stop download'],
@@ -72,6 +82,8 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
   panel.innerHTML = `<form class="install-card" autocomplete="off">
     <div class="k3s-base-header">
       <h3 data-label="base"></h3>
+      <input type="file" accept=".tar" hidden>
+      <button class="generate-button button-secondary" type="button" data-import></button>
       <button class="generate-button button-secondary" type="button" data-label="retry" hidden></button>
     </div>
     <div class="install-fields k3s-base-fields">
@@ -90,7 +102,12 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
       <div class="k3s-nodes">
         <h3 data-label="inventory"></h3>
         <p id="k3s-node-help" data-label="help"></p>
-        <p id="k3s-node-status" role="status"></p>
+        <div class="k3s-group-list"></div>
+        <div class="k3s-group-footer">
+          <button type="button" class="generate-button button-secondary" data-add-group></button>
+          <p id="k3s-node-status" role="status"></p>
+        </div>
+        <p data-custom-groups hidden></p>
         <div class="k3s-inventory">
           <div><label for="k3s-nodes" data-label="nodes"></label>
             <textarea id="k3s-nodes" name="nodes" rows="6" required spellcheck="false" wrap="off" autocorrect="off" autocapitalize="none" aria-describedby="k3s-node-help k3s-node-status"></textarea></div>
@@ -101,11 +118,14 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
       <h3 data-label="cluster"></h3>
       <div class="install-fields k3s-four">
         ${field('endpoint', null, 'maxlength="15"')}
+        ${field('token', null, 'type="text" autocorrect="off" autocapitalize="none"')}
         ${field('dir', null, 'required pattern="(?:/[a-zA-Z0-9_\\-][a-zA-Z0-9_.\\-]*)+"')}
-        ${field('pod', null, 'required')}${field('service', null, 'required')}
+        ${field('days', null, 'required type="number" min="1" max="99999"')}
         ${field('traefik', toggle)}${field('servicelb', toggle)}
         ${field('storage', toggle)}${field('metrics', toggle)}
-        ${field('days', null, 'required type="number" min="1" max="99999" aria-describedby="k3s-days-hint"', '<p id="k3s-days-hint" class="k3s-field-hint" data-label="daysHint"></p>')}
+      </div>
+      <div class="install-fields k3s-network-snapshots">
+        ${field('pod', null, 'required')}${field('service', null, 'required')}
         ${field('snapshots', toggle)}
         ${field('hours', [1, 2, 3, 4, 6, 8, 12, 24].map(h => `<option>${h}</option>`).join(''))}
         ${field('retention', null, 'required type="number" min="1" max="99999"')}
@@ -132,12 +152,15 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     row: $('.transfer-status'), status: $('.transfer-status [role=status]'), detail: $('.transfer-detail'), metrics: $('.transfer-metrics'),
     track: $('.transfer-track'), fill: $('progress'), icon: $('img')
   });
+  const picker = $('[type=file]'), local = $('[data-import]');
+  let imported, previous, checking, catalogGeneration = 0;
   const summary = $('#k3s-node-status');
   const { templates } = __K3S_EDITOR__;
   for (const [key, value] of Object.entries(templateDefaults(templates))) fields[key].value = value;
   if (shared) for (const [key, value] of Object.entries(shared)) {
     if (key !== 'release' && key !== 'helm') fields[key].value = value;
   }
+  const groups = bindGroups($('.k3s-nodes'), fields.nodes);
   let controller, state = '', text, selectedRelease = shared?.release, sharing = false, english = false;
   let helmState = '', selectedHelm = shared?.helm || 'none';
   const shareMessages = () => messages[english ? 'en' : 'zh-CN'];
@@ -146,6 +169,7 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
   let lastInventory;
   function render() {
     const options = Object.fromEntries([...form.querySelectorAll('[name]')].map(input => [input.name, input.value]));
+    fields.token.setCustomValidity(!options.token || validToken(options.token) ? '' : text.invalidToken);
     fields.endpoint.setCustomValidity(!options.endpoint || ipv4(options.endpoint) ? '' : text.ip);
     const pod = network(options.pod), service = network(options.service);
     if (!lastInventory || lastInventory.nodes !== options.nodes || lastInventory.pod !== options.pod ||
@@ -166,28 +190,33 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     for (const key of ['days', 'retention']) {
       fields[key].setCustomValidity(/^[1-9][0-9]{0,4}$/.test(options[key]) ? '' : '1 – 99999');
     }
-    const plan = options.release && options.helm && bundlePlan(options);
+    const plan = imported?.plan || (options.release && options.helm && bundlePlan(options));
+    local.dataset.import = checking ? 'cancel' : imported ? 'leave' : 'importTar';
+    local.textContent = text[local.dataset.import];
+    local.disabled = !!controller || sharing;
+    $('[data-label=downloadNote]').hidden = !!imported;
+    $('[data-label=tokenNote]').textContent = imported ? text.localNote : text.tokenNote;
     $('#k3s-package').textContent = plan ? plan.filename : 'K3s';
     const packagePreview = $('[aria-labelledby=k3s-package]');
     packagePreview.classList.toggle('has-directory-tree', !!plan);
     packagePreview.textContent = plan
       ? packageTree(plan.folder, [...plan.editable, ...k3sFiles, 'release/VERSION',
-          ...(validHelmRelease(options.helm) ? ['release/HELM_VERSION'] : []), 'dist-info.txt',
+          ...(plan.assets.some(([, name]) => name.startsWith('release/helm-')) ? ['release/HELM_VERSION'] : []), 'dist-info.txt',
           ...plan.assets.map(([, name]) => name), 'SHA256SUMS']) : text[state || helmState];
-    const commandReady = plan && !controller && form.checkValidity();
+    const commandReady = plan && !checking && !controller && form.checkValidity();
     const args = commandReady ? [window.location.origin, options.arch, options.release, options.helm, buildVersion] : [];
     $('#k3s-command').textContent = commandReady
       ? `curl -fsSL -o .download-k3s.sh ${shellQuote(window.location.origin + staticAssetUrl('download-k3s.sh'))} && bash .download-k3s.sh ${args.map(shellQuote).join(' ')} <<'DOCKERBOOST_CONFIG'\n${JSON.stringify(terminalConfiguration(templates, options))}\nDOCKERBOOST_CONFIG` : text.commandWaiting;
     $('#k3s-copy-command').disabled = !commandReady;
-    button.textContent = controller ? text.stop : text.download;
+    button.textContent = controller ? text.stop : imported ? text.repack : text.download;
     button.classList.toggle('is-stoppable', !!controller);
-    button.disabled = !plan;
-    share.disabled = !!controller || sharing || !options.helm;
+    button.disabled = !!checking || !plan;
+    share.disabled = !!checking || !!controller || sharing || !options.helm;
     retry.hidden = state !== 'error' && helmState !== 'helmError';
-    retry.disabled = !!controller;
-    fields.arch.disabled = !!controller;
-    fields.release.disabled = !!controller || state === 'loading' || state === 'error';
-    fields.helm.disabled = !!controller;
+    retry.disabled = !!controller || !!checking;
+    fields.arch.disabled = !!controller || !!checking || !!imported;
+    fields.release.disabled = fields.arch.disabled || state === 'loading' || state === 'error';
+    fields.helm.disabled = fields.arch.disabled;
     for (const option of fields.helm.options) {
       if (option.value === 'none') option.textContent = text.noHelm;
       if (!option.value) option.textContent = selectedHelm + ' · ' + (text[helmState] || text.helmUnavailable);
@@ -197,33 +226,37 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     helmStatus.hidden = !helmState;
     if (state) {
       fields.release.options[0].textContent = state === 'versionUnavailable' ? selectedRelease + ' · ' + text[state] : text[state];
-      progress.info(text[state]);
+      if (!checking) progress.info(text[state]);
     }
     return options;
   }
   async function load() {
+    const generation = catalogGeneration;
     selectedRelease = fields.release.value || selectedRelease;
     fields.release.replaceChildren(new Option('', ''));
     state = 'loading';
     try {
       const { versions } = await loadCatalog('k3s/catalog');
+      if (generation !== catalogGeneration) return;
       if (!Array.isArray(versions) || !versions.length || !versions.every(validK3sRelease)) throw new Error('Invalid K3s versions');
       const missingVersion = fillVersions(fields.release, versions, selectedRelease,
         (value, i) => i ? value : value + ' · stable');
       state = missingVersion ? 'versionUnavailable' : '';
-      progress.clear();
-    } catch { state = 'error'; }
+      if (!checking) progress.clear();
+    } catch { if (generation !== catalogGeneration) return; state = 'error'; }
     render();
   }
   async function loadHelm() {
+    const generation = catalogGeneration;
     fillVersions(fields.helm, ['none'], selectedHelm);
     helmState = 'helmLoading';
     try {
       const { versions } = await loadCatalog('k3s/helm/catalog');
+      if (generation !== catalogGeneration) return;
       if (!Array.isArray(versions) || !versions.length || !versions.every(validHelmRelease)) throw new Error('Invalid Helm versions');
       const missing = fillVersions(fields.helm, ['none', ...versions], selectedHelm);
       helmState = missing ? 'helmUnavailable' : '';
-    } catch { helmState = 'helmError'; }
+    } catch { if (generation !== catalogGeneration) return; helmState = 'helmError'; }
     render();
   }
   form.addEventListener('input', render);
@@ -240,9 +273,61 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     render();
     return Promise.all(pending);
   }
+  function restore(options) {
+    for (const [key, value] of Object.entries(options)) fields[key].value = value;
+    fields.nodes.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  local.addEventListener('click', () => {
+    if (checking) return checking.abort();
+    if (!imported) return picker.click();
+    imported = null;
+    selectedRelease = previous.release;
+    selectedHelm = previous.helm;
+    fields.release.replaceChildren();
+    restore(previous);
+    previous = null;
+    progress.clear();
+    return loadVersions(true);
+  });
+  picker.addEventListener('change', async () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (!file || checking || controller || imported) return;
+    checking = new AbortController();
+    $('fieldset').disabled = true;
+    render();
+    progress.info(text.checking);
+    let percent = 0;
+    try {
+      const result = await importBundle(file, checking.signal, (bytes, total) => {
+        const next = Math.floor(bytes * 100 / total);
+        if (next === percent) return;
+        percent = next;
+        progress.info(text.checking + ' · ' + percent + '%');
+      });
+      checking.signal.throwIfAborted();
+      previous = render();
+      previous.release ||= selectedRelease;
+      previous.helm ||= selectedHelm;
+      catalogGeneration++;
+      imported = result;
+      state = helmState = '';
+      fillVersions(fields.release, [result.options.release]);
+      fillVersions(fields.helm, [result.options.helm]);
+      restore(result.options);
+      progress.clear();
+    } catch {
+      progress.clear();
+      if (!checking.signal.aborted) flash(text.badTar);
+    } finally {
+      checking = null;
+      $('fieldset').disabled = false;
+      render();
+    }
+  });
   retry.addEventListener('click', () => loadVersions());
   share.addEventListener('click', () => {
-    if (controller || sharing) return;
+    if (controller || sharing || checking) return;
     const options = render();
     if (!options.helm || !form.reportValidity()) return;
     sharing = true;
@@ -251,6 +336,7 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
   });
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (checking) return;
     if (controller) { controller.abort(); return; }
     const options = render();
     if (!options.release || !options.helm || !form.reportValidity()) return;
@@ -258,7 +344,8 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     $('fieldset').disabled = true;
     render();
     try {
-      await downloadBundle({
+      if (imported) await exportBundle(imported, options, templates, { progress, signal: controller.signal, text });
+      else await downloadBundle({
         filename: bundlePlan(options).filename, progress, signal: controller.signal, text,
         async plan(signal) {
           return createPlan(options, await loadToolkit('k3s', signal));
@@ -276,6 +363,8 @@ export function initK3s(panel, { flash = () => {}, shared } = {}) {
     english = en;
     text = Object.fromEntries(Object.entries(labels).map(([key, pair]) => [key, pair[Number(en)]]));
     panel.querySelectorAll('[data-label]').forEach(node => { node.textContent = text[node.dataset.label]; });
+    groups.setLanguage(en);
+    fields.token.placeholder = text.tokenPlaceholder;
     fields.endpoint.placeholder = text.endpointHint;
     progress.setLanguage(en ? 'en' : 'zh-CN');
     if (first) void loadVersions(true);

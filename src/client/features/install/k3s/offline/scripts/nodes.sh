@@ -3,7 +3,7 @@
 expand_nodes() {
   awk -F'|' -v pod="$POD_CIDR" -v svc="$SERVICE_CIDR" '
     function fail(message) {
-      print "nodes.conf " NR ": " message > "/dev/stderr"
+      print FILENAME " 第 " FNR " 行：" message > "/dev/stderr"
       failed=1
       exit 1
     }
@@ -26,8 +26,8 @@ expand_nodes() {
     { sub(/\r$/, "") }
     /^[[:space:]]*(#|$)/ { next }
     {
-      if (NF!=3 || $3 !~ /^(server-init|server|agent)$/) fail("名称、地址或角色格式错误")
-      if ($3=="server-init" && (++init>1 || $2 ~ /[,-]/)) fail("仅允许一个 server-init 和单个 IP")
+      if (NF!=3 || $3 !~ /^(server-init|server|agent)$/) fail("请按 名称|IPv4 地址或地址段|角色 填写。角色可选 server-init、server 或 agent。")
+      if ($3=="server-init" && (++init>1 || $2 ~ /[,-]/)) fail("清单只能有一个 server-init，且该节点只能填写一个 IPv4 地址。")
       pattern=$1
       width=0
       if (match(pattern, /[{][0-9]+[}]/)) {
@@ -62,14 +62,19 @@ expand_nodes() {
         }
       }
     }
-    END { if (!failed && !init) fail("缺少 server-init") }
+    END {
+      if (!failed && !init) {
+        print FILENAME "：缺少 server-init。请将集群的首台 Server 标记为 server-init。" > "/dev/stderr"
+        exit 1
+      }
+    }
   ' "$1"
 }
 
 load_nodes() {
   local file=$1 expanded name ip role
-  [[ -s $file ]] || die "缺少 $file"
-  expanded=$(expand_nodes "$file") || die "节点清单校验失败"
+  [[ -s $file ]] || die "找不到节点清单 $file，或文件为空。请核对配置目录或重新解包。"
+  expanded=$(expand_nodes "$file") || die "节点清单校验失败。请按上方提示修改 $file，再运行 bash scripts/nodes.sh check 检查。"
   NAMES=(); IPS=(); ROLES=(); SERVERS=0
   while IFS='|' read -r name ip role; do
     [[ $role != server-init ]] || ENDPOINT=${K3S_ENDPOINT:-$ip}
@@ -84,7 +89,7 @@ node_summary() {
 }
 
 local_addresses() {
-  addresses=$(ip -o -4 addr show | awk '{split($4,a,"/"); print a[1]}') || die "无法读取本机地址"
+  addresses=$(ip -o -4 addr show | awk '{split($4,a,"/"); print a[1]}') || die "无法读取本机 IPv4 地址。请运行 ip -4 addr 检查网卡配置。"
   echo "本机 IPv4：${addresses//$'\n'/ }"
 }
 
@@ -116,10 +121,10 @@ select_node() {
   local_addresses
   if (( ${#NAMES[@]} > 20 )); then list_nodes local; else list_nodes all; fi
   if [[ $yes == true ]]; then
-    [[ -n $match ]] || die "--yes 要求唯一匹配，本机匹配了 $matches 个节点"
+    [[ -n $match ]] || die "自动安装需要唯一匹配，本机在 nodes.conf 中匹配到 $matches 个节点。请核对节点地址；匹配到多个节点时，可去掉 --yes 后手动选择。"
   else
     while true; do
-      read -r -p "选择本机编号${match:+ [默认 $match]}，L 全部 / S 搜索 / Q 退出：" choice || die "未选择节点"
+      read -r -p "选择与本机 IP 一致的节点编号${match:+ [默认 $match]}，L 全部 / S 搜索 / Q 退出：" choice || die "未选择节点"
       case $choice in
         l|L) list_nodes all ;;
         s|S) read -r -p "名称或 IP：" search || die "已取消"; list_nodes search "$search" ;;
@@ -129,13 +134,13 @@ select_node() {
     done
   fi
   choice=${choice:-$match}
-  [[ $choice =~ ^[1-9][0-9]{0,5}$ ]] && (( choice <= ${#NAMES[@]} )) || die "无效节点编号"
+  [[ $choice =~ ^[1-9][0-9]{0,5}$ ]] && (( choice <= ${#NAMES[@]} )) || die "未选中有效节点。请重新运行安装脚本并输入清单中的编号。"
   i=$((choice-1))
   NODE=${NAMES[i]}; IP=${IPS[i]}; ROLE=${ROLES[i]}
-  is_local "$IP" || die "$IP 不属于本机"
+  is_local "$IP" || die "选中的节点 $NODE 使用 $IP，本机网卡没有该地址。请核对本机 IPv4 和 nodes.conf 后重新选择。"
   SERVICE=k3s
   [[ $ROLE != agent ]] || SERVICE=k3s-agent
-  [[ $expected == auto || $expected == "$SERVICE" ]] || die "节点角色与安装入口不匹配"
+  [[ $expected == auto || $expected == "$SERVICE" ]] || die "选中的节点 $NODE 角色为 $ROLE，与当前安装入口不匹配。请运行 sudo bash install.sh 自动选择角色入口。"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
@@ -145,10 +150,10 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   load_config .
   addresses=''
   case ${1:-summary} in
-    check) echo "节点清单校验通过" ;;
+    check) echo "节点清单校验通过。"; node_summary ;;
     list) list_nodes all ;;
     summary) node_summary ;;
-    detect) local_addresses; list_nodes local; [[ -n $match ]] || die "本机匹配了 $matches 个节点" ;;
+    detect) local_addresses; list_nodes local; [[ -n $match ]] || die "本机在 nodes.conf 中匹配到 $matches 个节点。请核对本机 IPv4 和清单中的地址；自动识别需要唯一匹配。" ;;
     expand) for i in "${!NAMES[@]}"; do printf '%s|%s|%s\n' "${NAMES[i]}" "${IPS[i]}" "${ROLES[i]}"; done ;;
     *) die "用法：bash scripts/nodes.sh check|list|summary|detect|expand" ;;
   esac

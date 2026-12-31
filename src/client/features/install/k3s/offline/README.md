@@ -18,7 +18,7 @@
 
 ## 先统一配置
 
-- cluster.conf 按注释修改，使用 KEY=value，不加引号。K3S_TOKEN 由浏览器随机生成，所有 Server 和 Agent 共用。可在分发前统一替换为高强度随机值。令牌有集群管理权限，务必限制包、目录及副本的访问，chmod 600 cluster.conf，安全备份令牌和 etcd 快照。不要输出配置全文或将包上传到公开地址。首次加入使用短令牌，请在可信内网执行。
+- cluster.conf 按注释修改，使用 KEY=value，不加引号。K3S_TOKEN 可在网页填写（8–512 个字符），留空时由打包端随机生成 8 位令牌，所有 Server 和 Agent 共用。可在分发前统一替换为高强度随机值。令牌有集群管理权限，务必限制包、目录及副本的访问，chmod 600 cluster.conf，安全备份令牌和 etcd 快照。不要输出配置全文或将包上传到公开地址。首次加入使用短令牌，请在可信内网执行。
 - `HELM_VERSION=none` 表示跳过 Helm 安装。若离线包携带 Helm，可填写 `release/HELM_VERSION` 中的版本（例如 `v4.1.0`）。创建命名配置时模板默认不安装，可按需开启包内版本。此项必填。
 - nodes.conf 每行写名称或编号模板|IPv4 地址或范围|角色。保持一个 server-init，其余为 server 或 agent。Server 默认参与调度，使用内置 etcd 和 containerd。建议至少三台奇数个 Server。
 - K3S_ENDPOINT 留空时使用 server-init 的 IP。生产环境建议指定预先配置好的高可用 VIP，连接 6443 并转发到可用 Server。默认单 IP 不能提供接入地址故障转移。Pod 和 Service 网段不能与主机网络重叠。建群后请保持集群参数一致。
@@ -57,6 +57,8 @@ sudo k3s kubectl get pods -A
 ## 已有集群扩容
 
 **已有节点无需重新安装、修改本机 K3s 配置或重启服务。** `nodes.conf` 是离线安装时选择节点的清单，脚本只将所选本机的参数写入 `/etc/rancher/k3s/config.yaml`。运行中的 K3s 集群会接纳新加入的节点，已有机器可以继续使用原来的离线包。
+
+也可以在 DockerBoost 的 **安装 → K3s → 导入旧安装包** 选择可信且令牌仍有效的 TAR，按下文追加节点，点击 **导出新包**。浏览器默认回填原令牌并复用发行文件，跳过命令行打包步骤。
 
 ### 1. 找回原集群配置
 
@@ -121,6 +123,8 @@ sudo bash scripts/server-install.sh
 sudo bash scripts/agent-install.sh
 ```
 
+建议将数据目录放在 ext4 或 XFS 数据盘上。检测到 OverlayFS 或 NFS 时，K3s 可能无法启动。需额外输入 y 确认继续，直接回车或使用 --yes 会停止安装。
+
 星号标记本机地址。超过 20 台时默认只显示本机匹配项。输入 L 查看全部，S 搜索名称或 IP，Q 退出。仅唯一匹配支持直接回车。多匹配需手选本机编号，无匹配请修正清单或主机网络。核对摘要后输入 y。自动化可加 --yes，仅允许唯一匹配。安装时将镜像放入数据目录下 agent/images，配置写入 /etc/rancher/k3s/config.yaml（含令牌，权限 600）。release/install-official.sh 为原版官方脚本，由入口跳过联网下载后调用，不要单独运行。
 
 ### 可选 Helm CLI 离线安装
@@ -149,6 +153,8 @@ sudo bash scripts/set-hostname.sh
 脚本核对本机安装记录和 K3s 配置，使用 hostnamectl 修改当前及持久主机名，不读取后来编辑的节点清单。它不会重命名 Kubernetes 节点，也不会修改 /etc/hosts 或 DNS。重新登录后，显示主机名的终端提示符将使用新名称。若其他服务依赖旧名称，请先确认影响。卸载 K3s 不会还原主机名。
 
 ## 验证与排查
+
+遇到 CPU 架构不匹配时，在实际安装 K3s 的节点上运行 `uname -m`。输出 `x86_64` 时，在 DockerBoost 的 K3s 安装页选择 `amd64`。输出 `aarch64` 时选择 `arm64`。重新下载对应的离线包后，在空目录中解包并安装。
 
 ```bash
 sudo systemctl status k3s             # Agent 改为 k3s-agent

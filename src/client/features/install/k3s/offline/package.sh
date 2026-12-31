@@ -29,7 +29,7 @@ generate_config() (
     token=$K3S_TOKEN
   else
     require openssl
-    token=$(openssl rand -hex 32)
+    token=$(generate_token)
   fi
   mkdir -m 700 -- "$dest" || die "请指定不存在的目录，避免覆盖已有配置"
   # Only clean up files created here on failure.

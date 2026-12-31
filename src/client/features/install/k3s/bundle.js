@@ -3,7 +3,24 @@ import { packingTime } from '../packing-time.js';
 import { downloadRequestUrl } from '../../../common/download-cache-policy.js';
 import { expandNodes } from './nodes.js';
 
-const fields = {
+export function validToken(token) {
+  return typeof token === 'string' && /^[A-Za-z0-9._:+/@=-]{8,512}$/.test(token);
+}
+
+export function resolveToken(token) {
+  if (token) {
+    if (!validToken(token)) throw new Error('Invalid K3s token');
+    return token;
+  }
+  // K3s interprets the K10 prefix as a secure token with a CA hash.
+  do {
+    token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(6))));
+  } while (token.startsWith('K10'));
+  return token;
+}
+
+export const fields = {
+  K3S_TOKEN: 'token',
   HELM_VERSION: 'helm', K3S_ENDPOINT: 'endpoint', K3S_DATA_DIR: 'dir', CERT_DAYS: 'days', POD_CIDR: 'pod', SERVICE_CIDR: 'service',
   TRAEFIK: 'traefik', SERVICELB: 'servicelb', LOCAL_STORAGE: 'storage', METRICS_SERVER: 'metrics',
   ETCD_SNAPSHOTS: 'snapshots', SNAPSHOT_HOURS: 'hours', SNAPSHOT_RETENTION: 'retention'
@@ -11,10 +28,14 @@ const fields = {
 
 const nodeHeader = /^(?:[ \t]*#[^\n]*\n)*/;
 
+export function inventoryText(content) {
+  return content.replace(/\r\n/g, '\n').replace(nodeHeader, '').trim();
+}
+
 export function templateDefaults(toolkit) {
   const values = Object.fromEntries([...toolkit['templates/cluster.conf.example'].matchAll(/^([A-Z_0-9]+)=(.*)$/gm)]
     .map(([, key, value]) => [key, value]));
-  const defaults = { nodes: toolkit['templates/nodes.conf.example'].replace(nodeHeader, '').trim() };
+  const defaults = { nodes: inventoryText(toolkit['templates/nodes.conf.example']) };
   for (const [key, field] of Object.entries(fields)) {
     if (values[key] === undefined) throw new Error(`Missing ${key} in cluster.conf.example`);
     defaults[field] = values[key];
@@ -34,7 +55,7 @@ export function configuration(toolkit, options, token = '******') {
 }
 
 export function terminalConfiguration(toolkit, options) {
-  return Object.fromEntries(Object.entries(configuration(toolkit, options, '')).map(([file, content]) => [
+  return Object.fromEntries(Object.entries(configuration(toolkit, options, options.token || '')).map(([file, content]) => [
     file, content.split(/\r?\n/).filter(line => line.trim() && !line.trimStart().startsWith('#')).join('\n') + '\n'
   ]));
 }
@@ -61,20 +82,26 @@ export function bundlePlan(options) {
   };
 }
 
-export function createPlan(options, toolkit) {
-  const plan = bundlePlan(options);
+export function deploymentFiles(options, toolkit, token) {
   const { servers, agents, error } = expandNodes(options.nodes);
   if (error) throw new Error('Invalid K3s node inventory');
-  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), n => n.toString(16).padStart(2, '0')).join('');
-  const files = {
-    ...toolkit, ...configuration(toolkit, options, token),
-    'release/VERSION': `${options.release} ${options.arch}\n`,
-    ...(validHelmRelease(options.helm) ? { 'release/HELM_VERSION': `${options.helm}\n` } : {}),
+  return {
+    ...configuration(toolkit, options, token),
     'dist-info.txt': [
       'package=k3s-offline', 'source=web', ...packingTime(),
       `release=${options.release}`, `arch=${options.arch}`, `helm=${options.helm}`,
       `nodes=${servers + agents}`, `servers=${servers}`, `agents=${agents}`, ''
     ].join('\n')
+  };
+}
+
+export function createPlan(options, toolkit) {
+  const plan = bundlePlan(options);
+  const token = resolveToken(options.token);
+  const files = {
+    ...toolkit, ...deploymentFiles(options, toolkit, token),
+    'release/VERSION': `${options.release} ${options.arch}\n`,
+    ...(validHelmRelease(options.helm) ? { 'release/HELM_VERSION': `${options.helm}\n` } : {}),
   };
   return { ...plan, files };
 }

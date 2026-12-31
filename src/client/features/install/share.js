@@ -1,6 +1,7 @@
 import { shareFragment, installSharePrefix, maxFragmentLength } from '../../common/share-link.js';
 import { configuration as dockerConfiguration, defaults as dockerDefaults } from './docker/bundle.js';
 import { validDockerVersion, validK3sRelease, validHelmRelease } from '../../../common/install-versions.js';
+import { validToken } from './k3s/bundle.js';
 import { expandNodes, ipv4, network } from './k3s/nodes.js';
 
 const switches = ['traefik', 'servicelb', 'storage', 'metrics', 'snapshots'];
@@ -9,7 +10,7 @@ const fields = {
   k3s: ['arch', 'release', 'helm', 'nodes', 'endpoint', 'dir', 'days', 'pod', 'service', ...switches, 'hours', 'retention']
 };
 
-function validOptions(mode, options) {
+export function validOptions(mode, options) {
   if (mode === 'docker') {
     return ['', 'x86_64', 'aarch64', 'armhf', 'ppc64le', 's390x'].includes(options.arch)
       && (!options.docker || (options.arch && validDockerVersion(options.docker)))
@@ -18,6 +19,7 @@ function validOptions(mode, options) {
   }
   const pod = network(options.pod), service = network(options.service);
   return ['amd64', 'arm64'].includes(options.arch)
+    && (!options.token || validToken(options.token))
     && (!options.release || validK3sRelease(options.release))
     && (options.helm === 'none' || validHelmRelease(options.helm))
     && (!options.endpoint || ipv4(options.endpoint))
@@ -34,8 +36,10 @@ export function restoreInstallShare(hash) {
   if (!hash.startsWith(installSharePrefix) || hash.length > maxFragmentLength) return null;
   const params = new URLSearchParams(hash.slice(installSharePrefix.length));
   const mode = params.get('mode');
-  if (params.get('v') !== '1' || !Object.hasOwn(fields, mode) || params.size !== fields[mode].length + 2) return null;
+  const hasToken = mode === 'k3s' && params.has('token');
+  if (params.get('v') !== '1' || !Object.hasOwn(fields, mode) || params.size !== fields[mode].length + 2 + Number(hasToken)) return null;
   const options = Object.fromEntries(fields[mode].map(key => [key, params.get(key)]));
+  if (mode === 'k3s') options.token = params.get('token') ?? '';
   if (Object.values(options).includes(null) || !validOptions(mode, options)) return null;
   return { mode, options };
 }
@@ -43,6 +47,7 @@ export function restoreInstallShare(hash) {
 export function encodeInstallShare(mode, options) {
   const params = new URLSearchParams({ v: '1', mode });
   for (const key of fields[mode]) params.set(key, options[key]);
+  if (mode === 'k3s' && options.token) params.set('token', options.token);
   const hash = installSharePrefix + params;
   if (hash.length > maxFragmentLength) throw new Error('SHARE_TOO_LARGE');
   if (!restoreInstallShare(hash)) throw new Error('SHARE_INVALID');

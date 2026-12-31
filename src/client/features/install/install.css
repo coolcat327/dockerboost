@@ -56,12 +56,38 @@
   white-space:pre; overflow:auto; max-height:22rem;
 }
 [data-panel="install"] #docker-error { color:var(--error); margin-top:10px; }
+#install-k3s-editor h3 { font-size:1.125rem; line-height:1.4; }
 [data-panel="install"] .k3s-base-header {
   display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;
 }
-[data-panel="install"] .k3s-base-header h3 { margin:0; }
+[data-panel="install"] .k3s-base-header h3 { margin:0; margin-inline-end:auto; }
 [data-panel="install"] .k3s-base-header button[hidden] { display:none; }
-[data-panel="install"] .k3s-base-fields { margin:0 0 14px; align-items:start; }
+[data-panel="install"] .k3s-base-fields {
+  --label-size:.875rem;
+  margin:0 0 14px; align-items:start;
+}
+[data-panel="install"] .k3s-base-fields label {
+  font-size:var(--label-size); font-weight:600; color:var(--muted);
+}
+[data-panel="install"] .k3s-base-fields select {
+  background-position:calc(100% - 19px) center,calc(100% - 14px) center;
+}
+[data-panel="install"] .k3s-actions button { min-height:3.375rem; }
+[data-panel="install"] :is(.k3s-base-header,.k3s-actions) .generate-button {
+  font-size:.9375rem; font-weight:600; gap:.5em; white-space:normal; overflow-wrap:anywhere;
+}
+[data-panel="install"] :is(.k3s-base-header,.k3s-actions) .generate-button::before {
+  width:1.25em; height:1.25em; flex:none; forced-color-adjust:none;
+}
+.k3s-base-header [data-import] {
+  --action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'/%3E%3C/svg%3E");
+}
+.k3s-base-header [data-import="cancel"], .k3s-base-header [data-import="leave"] {
+  --action-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M5 5l14 14M19 5 5 19'/%3E%3C/svg%3E");
+}
+@supports not (mask-image:linear-gradient(black,black)) {
+  [data-panel="install"] :is(.k3s-base-header,.k3s-actions) .generate-button::before { display:none; }
+}
 [data-panel="install"] .k3s-download-note {
   margin:0 0 16px; padding:10px 14px; border-inline-start:2px solid var(--focus-line);
   border-radius:6px; background:var(--surface); line-height:1.7; overflow-wrap:break-word;
@@ -72,10 +98,35 @@
 [data-panel="install"] .k3s-nodes { margin-top:24px; padding-top:22px; border-top:1px solid var(--line); }
 [data-panel="install"] .k3s-settings { padding-bottom:24px; }
 [data-panel="install"] .k3s-four { align-items:start; }
-[data-panel="install"] :is(.k3s-nodes p,.k3s-field-hint) { margin:0; color:var(--muted); font-size:.875rem; line-height:1.7; overflow-wrap:break-word; }
+[data-panel="install"] fieldset .k3s-network-snapshots { margin-block-start:18px; }
+[data-panel="install"] .k3s-nodes p { margin:0; color:var(--muted); font-size:.875rem; line-height:1.7; overflow-wrap:break-word; }
 [data-panel="install"] .k3s-nodes .has-error { color:var(--error); }
 [data-panel="install"] .k3s-base-header .generate-button {
-  min-height:2.75rem; padding:9px 14px; gap:7px; font-size:.875rem; border-radius:8px;
+  min-height:2.75rem; padding:9px 14px; border-radius:8px;
+}
+[data-panel="install"] .k3s-group-list:not(:empty) {
+  margin-top:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface);
+}
+[data-panel="install"] .k3s-group {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:end; gap:12px; padding:12px;
+}
+[data-panel="install"] .k3s-group > :is(:first-child,:nth-child(4),button) { grid-column:1 / -1; }
+[data-panel="install"] .k3s-group + .k3s-group { border-top:1px solid var(--line); }
+[data-panel="install"] .k3s-group-footer { display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; margin-top:14px; }
+[data-panel="install"] .k3s-nodes .generate-button {
+  min-height:2.75rem; padding:9px 14px; gap:7px; font-size:.875rem; border-radius:8px; white-space:normal;
+}
+[data-panel="install"] .k3s-nodes .generate-button[hidden] { display:none; }
+[data-panel="install"] .k3s-nodes .generate-button::before {
+  width:14px; height:14px; flex-basis:14px;
+  background:linear-gradient(currentColor,currentColor) center / 100% 2px no-repeat;
+}
+[data-panel="install"] .k3s-nodes [data-add-group]::before {
+  background:linear-gradient(currentColor,currentColor) center / 100% 2px no-repeat,
+             linear-gradient(currentColor,currentColor) center / 2px 100% no-repeat;
+}
+[data-panel="install"] .k3s-group button:is(:hover,:focus-visible):enabled {
+  border-color:var(--error); color:var(--error);
 }
 [data-panel="install"] :where(.k3s-inventory,.k3s-inventory > div) {
   display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0;
@@ -113,6 +164,12 @@
   [data-panel="install"] .docker-settings-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
   [data-panel="install"] .docker-log-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
   [data-panel="install"] .docker-full-row { grid-column:1 / -1; }
+  [data-panel="install"] .k3s-group { grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding:16px; }
+  [data-panel="install"] .k3s-group > :is(:first-child,:nth-child(4),button) { grid-column:auto; }
+  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:span 2; }
+}
+@container workspace (33.75rem <= width < 57.5rem) {
+  .k3s-network-snapshots > :nth-child(3) { grid-column:1 / -1; }
 }
 @container workspace (min-width:47.5rem) {
   [data-panel="install"] :is(.install-package-grid,.k3s-inventory,.k3s-workflows) { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -127,6 +184,11 @@
   [data-panel="install"] .docker-base-fields { grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 17.5rem; }
   [data-panel="install"] .k3s-base-fields { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr) 17.5rem; }
   [data-panel="install"] :is(.docker-base-fields,.k3s-base-fields) > :first-child { grid-column:auto; }
-  [data-panel="install"] .k3s-actions { align-self:start; margin-top:calc(.9375rem * 1.5 + 9px); }
+  [data-panel="install"] .k3s-actions { align-self:start; margin-top:calc(var(--label-size) * 1.5 + 9px); }
   [data-panel="install"] .k3s-four { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  [data-panel="install"] .k3s-network-snapshots { grid-template-columns:repeat(5,minmax(0,1fr)); }
+  [data-panel="install"] .k3s-group {
+    grid-template-columns:minmax(0,1.45fr) minmax(0,1.25fr) minmax(0,1fr) minmax(0,2.5fr) 7rem;
+  }
+  [data-panel="install"] .k3s-group > :nth-child(4) { grid-column:auto; }
 }

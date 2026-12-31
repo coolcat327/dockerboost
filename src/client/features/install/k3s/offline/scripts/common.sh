@@ -9,7 +9,17 @@ die() { echo "错误：$*" >&2; exit 1; }
 warn() { echo "警告：$*" >&2; }
 require() {
   local tool
-  for tool in "$@"; do command -v "$tool" >/dev/null || die "缺少命令 $tool"; done
+  for tool in "$@"; do command -v "$tool" >/dev/null || die "本机缺少命令 $tool。请先安装提供该命令的系统软件包，再重试。"; done
+}
+
+generate_token() {
+  local value
+  # Avoid the K3s secure token prefix when generating a short token.
+  while :; do
+    value=$(openssl rand -base64 6) || return 1
+    [[ $value == K10* ]] || break
+  done
+  printf '%s\n' "$value"
 }
 
 ipv4() {
@@ -32,38 +42,39 @@ network() {
 }
 
 load_cluster() {
-  local file=$1 line key value seen=' ' start end pod_start pod_end dns
-  [[ -s $file ]] || die "缺少 $file"
+  local file=$1 line key value line_number=0 seen=' ' start end pod_start pod_end dns
+  [[ -s $file ]] || die "找不到配置文件 $file，或文件为空。请核对配置目录或重新解包。"
   # Parse assignments as data. Never source a user-edited configuration.
   while IFS= read -r line || [[ -n $line ]]; do
+    line_number=$((line_number + 1))
     line=${line%$'\r'}
     [[ $line =~ ^[[:space:]]*(\#|$) ]] && continue
-    [[ $line == *=* ]] || die "cluster.conf 格式错误"
+    [[ $line == *=* ]] || die "$file 第 $line_number 行格式有误。每行请使用 KEY=value。"
     key=${line%%=*}
     value=${line#*=}
     case $key in
-      K3S_TOKEN) (( ${#value} >= 16 && ${#value} <= 512 )) && [[ $value =~ ^[A-Za-z0-9._:+/@=-]+$ ]] || die "K3S_TOKEN 需 16 至 512 个有效字符" ;;
-      HELM_VERSION) [[ $value == none || $value =~ ^v4\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "HELM_VERSION 无效" ;;
-      K3S_ENDPOINT) [[ -z $value ]] || ipv4 "$value" || die "接入地址必须是 IPv4" ;;
-      K3S_DATA_DIR) [[ $value =~ ^(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$ ]] || die "无效的数据目录" ;;
+      K3S_TOKEN) (( ${#value} >= 8 && ${#value} <= 512 )) && [[ $value =~ ^[A-Za-z0-9._:+/@=-]+$ ]] || die "K3S_TOKEN 需 8 至 512 个有效字符" ;;
+      HELM_VERSION) [[ $value == none || $value =~ ^v4\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "$file 第 $line_number 行的 HELM_VERSION 无效。请填写包内 Helm 4 版本，或填 none 跳过安装。" ;;
+      K3S_ENDPOINT) [[ -z $value ]] || ipv4 "$value" || die "$file 第 $line_number 行的 K3S_ENDPOINT 必须是 IPv4 地址。留空时使用 server-init 的 IP。" ;;
+      K3S_DATA_DIR) [[ $value =~ ^(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$ ]] || die "$file 第 $line_number 行的 K3S_DATA_DIR 无效。请填写绝对路径，例如 /data/k3s。" ;;
       CERT_DAYS|SNAPSHOT_RETENTION) [[ $value =~ ^[1-9][0-9]{0,4}$ ]] || die "$key 必须为 1 至 99999" ;;
-      SNAPSHOT_HOURS) [[ $value =~ ^(1|2|3|4|6|8|12|24)$ ]] || die "快照间隔必须整除 24" ;;
+      SNAPSHOT_HOURS) [[ $value =~ ^(1|2|3|4|6|8|12|24)$ ]] || die "$file 第 $line_number 行的 SNAPSHOT_HOURS 无效。可填写 1、2、3、4、6、8、12 或 24 小时。" ;;
       TRAEFIK|SERVICELB|LOCAL_STORAGE|METRICS_SERVER|ETCD_SNAPSHOTS) [[ $value == true || $value == false ]] || die "$key 必须为 true 或 false" ;;
       POD_CIDR|SERVICE_CIDR) network "$value" ;;
-      *) die "cluster.conf 含未知配置项" ;;
+      *) die "$file 第 $line_number 行包含未知配置项。请对照 templates/cluster.conf.example 检查字段名。" ;;
     esac
-    [[ $seen != *" $key "* ]] || die "$key 重复"
+    [[ $seen != *" $key "* ]] || die "$file 第 $line_number 行重复设置了 $key。请只保留一处。"
     seen+="$key "
     printf -v "$key" '%s' "$value"
   done < "$file"
   for key in K3S_TOKEN HELM_VERSION K3S_ENDPOINT K3S_DATA_DIR CERT_DAYS POD_CIDR SERVICE_CIDR TRAEFIK SERVICELB LOCAL_STORAGE METRICS_SERVER ETCD_SNAPSHOTS SNAPSHOT_HOURS SNAPSHOT_RETENTION; do
-    [[ $seen == *" $key "* ]] || die "缺少 $key"
+    [[ $seen == *" $key "* ]] || die "$file 缺少必填项 $key。请参考 templates/cluster.conf.example 补齐。"
   done
   network "$POD_CIDR"
   pod_start=$start; pod_end=$end
-  (( end - start >= 255 )) || die "Pod 网段至少需要 /24"
+  (( end - start >= 255 )) || die "$file 中的 POD_CIDR 地址空间不足。请选择 /24 或更大的网段（如 /16）。"
   network "$SERVICE_CIDR"
-  (( end < pod_start || start > pod_end )) || die "Pod 与 Service 网段重叠"
+  (( end < pod_start || start > pod_end )) || die "$file 中的 POD_CIDR 和 SERVICE_CIDR 地址范围重叠。请使用两个互不重叠的网段。"
   dns=$((start + 10))
   CLUSTER_DNS="$((dns>>24)).$((dns>>16 & 255)).$((dns>>8 & 255)).$((dns & 255))"
 }
@@ -86,7 +97,7 @@ bundle_layout() {
   case $ARCH in
     arm64) MACHINE=aarch64; BINARY=release/k3s-arm64 ;;
     amd64) MACHINE=x86_64; BINARY=release/k3s ;;
-    *) die "不支持的包架构" ;;
+    *) die "release/VERSION 中的架构不受支持。请重新下载 arm64 或 amd64 的 K3s 离线包。" ;;
   esac
   IMAGES=release/k3s-airgap-images-$ARCH.tar.zst
   FILES=(README.md install.sh uninstall.sh package.sh
@@ -102,7 +113,7 @@ bundle_layout() {
     HELM_ARCHIVE="release/helm-$HELM_RELEASE-linux-$ARCH.tar.gz"
     FILES+=(release/HELM_VERSION "$HELM_ARCHIVE" "$HELM_ARCHIVE.sha256sum")
   fi
-  [[ ${HELM_VERSION:-none} == none || $HELM_VERSION == "$HELM_RELEASE" ]] || die "本包没有配置的 Helm 版本：$HELM_VERSION"
+  [[ ${HELM_VERSION:-none} == none || $HELM_VERSION == "$HELM_RELEASE" ]] || die "cluster.conf 要求 Helm $HELM_VERSION，离线包记录的 Helm 版本为 $HELM_RELEASE。请使用匹配的离线包，或设置 HELM_VERSION=none 跳过 Helm 安装。"
   local file manifest
   local required=("${FILES[@]}" dist-info.txt)
   for file in "${required[@]}" SHA256SUMS; do
@@ -120,11 +131,6 @@ bundle_layout() {
 
 helm_checksum() {
   awk -v name="${HELM_ARCHIVE##*/}" '$2 == name || $2 == "*" name { print $1 }' "$HELM_ARCHIVE.sha256sum"
-}
-
-bundle_files() {
-  bundle_layout
-  sha256sum -c SHA256SUMS || die "离线包校验失败"
 }
 
 install_helm() (
@@ -155,29 +161,60 @@ install_helm() (
   echo "Helm $HELM_VERSION 已就绪：$target"
 )
 
-check_space() {
-  local path=$1 needed=$2 free
+existing_dir() {
+  local path=$1
   while [[ ! -d $path ]]; do path=$(dirname "$path"); done
-  free=$(df -Pk "$path" | awk 'NR==2 {print $4}')
-  [[ $free =~ ^[0-9]+$ ]] && (( free >= needed )) || die "$path 可用空间不足，需要至少 $needed KiB"
+  printf '%s\n' "$path"
+}
+
+confirm_data_filesystem() {
+  local yes=$1 path fs answer
+  path=$(existing_dir "$K3S_DATA_DIR")
+  fs=$(stat -f -c %T -- "$path" 2>/dev/null || true)
+  case $fs in
+    overlayfs|overlay|nfs|nfs4)
+      warn "$K3S_DATA_DIR 位于 $fs 上，K3s 可能无法启动。建议改用 ext4 或 XFS 数据盘。"
+      [[ $yes != true ]] || die "请去掉 --yes 后手动确认。"
+      read -r -p '仍要继续？[y/N] ' answer || die "已取消"
+      [[ $answer == y || $answer == Y ]] || die "已取消"
+      ;;
+  esac
+}
+
+check_space() {
+  local target=$1 needed=$2 free path
+  path=$(existing_dir "$target")
+  free=$(df -Pk "$path" | awk 'NR==2 {print $4}') || die "无法检查 $target 所在文件系统的可用空间。请运行 df -h $path 查看。"
+  [[ $free =~ ^[0-9]+$ ]] || die "无法读取 $target 所在文件系统的可用空间。请运行 df -h $path 查看。"
+  (( free >= needed )) || die "安装目标 $target 所在文件系统空间不足。可用 $free KiB，至少需要 $needed KiB。请释放空间后重试。"
 }
 
 preflight() {
-  (( EUID == 0 )) || die "请用 sudo bash 执行"
-  require readlink stat ls env uname ip id tr cut head tail mktemp ln rm cp awk grep df du install sha256sum openssl date systemctl sh sed cat chmod mkdir dirname sleep
-  [[ $(uname -s) == Linux && -d /run/systemd/system ]] || die "需要 Linux 和 systemd"
-  bundle_files
-  [[ $(uname -m) == "$MACHINE" ]] || die "安装包需要 $MACHINE"
-  local path size
-  command -v k3s >/dev/null && die "已检测到 k3s 命令"
+  (( EUID == 0 )) || die "安装 K3s 需要管理员权限。请在离线包目录运行 sudo bash install.sh。"
+  require uname
+  local host_os host_machine path size
+  host_os=$(uname -s)
+  [[ $host_os == Linux ]] || die "离线安装需要运行 systemd 的 Linux 节点。本机系统为 $host_os，请在目标 Linux 节点上执行安装。"
+  [[ -d /run/systemd/system ]] || die "本机运行 Linux，但未检测到正在运行的 systemd。请在使用 systemd 启动的目标节点上执行安装。"
+  require readlink stat ls env ip id tr cut head tail mktemp ln rm cp awk grep df du install sha256sum openssl date systemctl sh sed cat chmod mkdir dirname sleep
+  bundle_layout
+  host_machine=$(uname -m)
+  [[ $host_machine == "$MACHINE" ]] ||
+    die "CPU 架构不匹配。离线包架构为 $ARCH（$MACHINE），本机检测到 $host_machine。"
+  echo "正在校验 K3s $RELEASE（$ARCH）离线包的文件完整性…"
+  sha256sum -c --quiet SHA256SUMS || die "离线包文件完整性校验失败。请根据上方失败项检查传输和解包过程，必要时重新下载。"
+  echo "离线包文件完整性校验通过。"
+  if path=$(command -v k3s); then
+    die "本机已存在 K3s 命令：$path。请先运行 k3s --version 核对已有安装。"
+  fi
   for path in /usr/local/bin/k3s /usr/local/bin/k3s{,-agent}-uninstall.sh /usr/local/bin/k3s-killall.sh \
     /etc/rancher/k3s/config.yaml /etc/rancher/k3s/config.yaml.d /etc/rancher/k3s/k3s.yaml \
     /etc/systemd/system/k3s{,-agent}.service{,.env} /etc/default/k3s{,-agent} /etc/sysconfig/k3s{,-agent} \
     /var/lib/rancher/k3s/{server,agent} "$K3S_DATA_DIR"/{server,agent}; do
-    [[ ! -e $path && ! -L $path ]] || die "已有 K3s 文件，拒绝覆盖：$path"
+    [[ ! -e $path && ! -L $path ]] || die "发现已有 K3s 文件或目录：$path。请确认本机已有安装的状态，再决定如何处理。"
   done
   if systemctl cat k3s.service >/dev/null 2>&1 || systemctl cat k3s-agent.service >/dev/null 2>&1; then
-    die "已有 K3s 服务，拒绝覆盖"
+    die "本机已有 K3s 服务定义。请用 systemctl status k3s k3s-agent 核对已有安装。"
   fi
   # The upstream uninstaller removes the entire data directory.
   for path in "$K3S_DATA_DIR" /etc/rancher/k3s; do
@@ -219,20 +256,20 @@ check_certificate() {
 
 verify_install() {
   local kubeconfig=/etc/rancher/k3s/k3s.yaml
-  systemctl is-active --quiet "$SERVICE" || die "服务未运行，请查看 journalctl -u $SERVICE"
+  systemctl is-active --quiet "$SERVICE" || die "K3s 服务 $SERVICE 未运行。请在本机执行 sudo journalctl -u $SERVICE -n 100 查看启动日志。"
   [[ $ROLE != agent ]] || kubeconfig=$K3S_DATA_DIR/agent/kubelet.kubeconfig
   local ready='' attempt
   for ((attempt=0; attempt<60; attempt++)); do
     if ready=$(/usr/local/bin/k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=4s get node "$NODE" \
         -o 'jsonpath={.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null) && [[ $ready == True ]]; then
-      echo "$NODE Ready"; break
+      echo "节点 $NODE 已就绪（Ready）。"; break
     fi
     sleep 3
   done
   check_certificate "$K3S_DATA_DIR/agent/client-kubelet.crt"
   check_certificate "$K3S_DATA_DIR/agent/serving-kubelet.crt"
   [[ $ROLE == agent ]] || check_certificate "$K3S_DATA_DIR/server/tls/serving-kube-apiserver.crt"
-  [[ $ready == True ]] || die "未能确认 $NODE Ready，请在 Server 检查 kubectl get nodes 和 journalctl -u $SERVICE"
+  [[ $ready == True ]] || die "服务 $SERVICE 已启动，但等待超时，暂未确认节点 $NODE 就绪（Ready）。请在本机查看 sudo journalctl -u $SERVICE -n 100，并在 Server 上运行 sudo k3s kubectl get nodes -o wide。"
 }
 
 install_node() {
@@ -259,13 +296,14 @@ main() {
   if [[ $# == 1 && $1 == --yes ]]; then yes=true; elif (( $# )); then die "仅支持 --yes"; fi
   load_config .
   preflight
+  confirm_data_filesystem "$yes"
   select_node "$expected" "$yes"
-  printf 'K3s %s (%s)  %s  %s  %s\n接入 %s:6443  数据 %s  证书期望 %s 天\n' \
+  printf '准备安装 K3s %s（%s）\n目标节点：%s（IP %s，角色 %s）\n集群接入地址：%s:6443\n本机数据目录：%s\n期望证书有效期：%s 天\n' \
     "$RELEASE" "$ARCH" "$NODE" "$IP" "$ROLE" "$ENDPOINT" "$K3S_DATA_DIR" "$CERT_DAYS"
-  echo "Pod $POD_CIDR  Service $SERVICE_CIDR  DNS $CLUSTER_DNS"
+  echo "集群网络：Pod $POD_CIDR，Service $SERVICE_CIDR，集群 DNS $CLUSTER_DNS"
   echo "Traefik=$TRAEFIK ServiceLB=$SERVICELB local-storage=$LOCAL_STORAGE metrics-server=$METRICS_SERVER"
   echo "etcd 快照=$ETCD_SNAPSHOTS  间隔 $SNAPSHOT_HOURS 小时  保留 $SNAPSHOT_RETENTION 份"
-  echo "Helm=$HELM_VERSION"
+  if [[ $HELM_VERSION == none ]]; then echo "Helm：跳过安装"; else echo "Helm：$HELM_VERSION"; fi
   if [[ $yes != true ]]; then
     read -r -p '确认安装？[y/N] ' answer || die "已取消"
     [[ $answer == y || $answer == Y ]] || die "已取消"
