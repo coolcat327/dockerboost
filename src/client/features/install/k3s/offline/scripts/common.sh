@@ -17,7 +17,7 @@ generate_token() {
   # Avoid the K3s secure token prefix when generating a short token.
   while :; do
     value=$(openssl rand -base64 6) || return 1
-    [[ $value == K10* ]] || break
+    [[ $value != K10* && $value =~ ^[A-Za-z0-9]{8}$ ]] && break
   done
   printf '%s\n' "$value"
 }

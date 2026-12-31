@@ -78,7 +78,7 @@ test('one local cluster token per download, both upstream digests checked', asyn
   assert.equal(plan.filename, 'k3s-offline-v1.34.1+k3s1-arm64.tar');
   assert.deepEqual(plan.editable, ['cluster.conf', 'nodes.conf']);
   const conf = plan.files['cluster.conf'];
-  assert.match(conf, /^K3S_TOKEN=(?!K10)[A-Za-z0-9+\/]{8}$/m);
+  assert.match(conf, /^K3S_TOKEN=(?!K10)[A-Za-z0-9]{8}$/m);
   assert.notEqual(createPlan(options, toolkit).files['cluster.conf'], conf);
   for (const [url] of plan.assets) {
     assert.match(url, /release=v1.34.1%2Bk3s1/);
@@ -134,7 +134,7 @@ fs.writeFileSync(output, url.pathname.endsWith('/k3s-toolkit.json') ? JSON.strin
   const root = join(cwd, 'k3s-offline');
   assert.equal(spawnSync('sha256sum', ['-c', 'SHA256SUMS'], { cwd: root }).status, 0);
   if (settings.token) assert.equal(readFileSync(join(root, 'cluster.conf'), 'utf8'), files['cluster.conf']);
-  else assert.match(readFileSync(join(root, 'cluster.conf'), 'utf8'), /^K3S_TOKEN=(?!K10)[A-Za-z0-9+\/]{8}$/m);
+  else assert.match(readFileSync(join(root, 'cluster.conf'), 'utf8'), /^K3S_TOKEN=(?!K10)[A-Za-z0-9]{8}$/m);
   assert.equal(readFileSync(join(root, 'cluster.conf'), 'utf8').replace(/^K3S_TOKEN=.*$/m, 'K3S_TOKEN='), configuration(toolkit, settings, '')['cluster.conf']);
   assert.ok(readFileSync(join(root, 'cluster.conf'), 'utf8').split('\n').includes(`HELM_VERSION=${helm}`));
   assert.equal(readdirSync(join(root, 'release')).includes('HELM_VERSION'), helm !== 'none');
@@ -366,7 +366,7 @@ test('offline config generation and repack preserve edited settings and keep unr
   assert.notEqual(run('bash package.sh generate-config fresh').status, 0);
   assert.notEqual(run('bash package.sh repack . new.tar').status, 0);
   const fresh = readFileSync(join(cwd, 'fresh/cluster.conf'), 'utf8');
-  assert.match(fresh, /^K3S_TOKEN=(?!K10)[A-Za-z0-9+\/]{8}$/m);
+  assert.match(fresh, /^K3S_TOKEN=(?!K10)[A-Za-z0-9]{8}$/m);
   assert.notEqual(fresh.match(/^K3S_TOKEN=.+$/m)[0], files['cluster.conf'].match(/^K3S_TOKEN=.+$/m)[0]);
   writeFileSync(join(cwd, 'nodes.conf'), files['nodes.conf'] + 'k3s-agent-002|192.168.10.15|agent\n');
   mkdirSync(join(cwd, 'extract'));
@@ -701,6 +701,20 @@ test('package management recovers from invalid selections, refuses overwrites an
   assert.match(check.stderr, /官方 SHA-256/);
 });
 
+test('automatic tokens skip punctuation and the K10 prefix without changing supplied tokens', async t => {
+  const { run } = await fixture(t);
+  const samples = ['ab/c1234', 'abc+1234', 'K10a1234', 'Abcd1234'];
+  const result = run('source scripts/common.sh; openssl() { read -r candidate && echo "$candidate"; }; generate_token', samples.join('\n') + '\n');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), samples.at(-1));
+  t.mock.method(crypto, 'getRandomValues', bytes => {
+    bytes.set(Buffer.from(samples.shift(), 'base64'));
+    return bytes;
+  });
+  assert.equal(tokenOf(createPlan({ ...options, token: samples[0] }, toolkit).files), 'ab/c1234');
+  assert.equal(tokenOf(createPlan(options, toolkit).files), 'Abcd1234');
+});
+
 test('web, sharing, terminal and offline scripts agree on the 8-character token minimum', async t => {
   const maximum = { ...options, token: 'x'.repeat(512) };
   assert.equal(tokenOf(createPlan(maximum, toolkit).files), maximum.token);
@@ -965,7 +979,7 @@ for (const restore of [false, true, 'missing-helm', 'missing-release', 'local'])
     assert.equal(fields.dir.value, options.dir);
     assert.equal(get('[type=submit]').textContent, 'Export TAR');
     assert.ok(!get('[data-label=share]').disabled && !get('#k3s-copy-command').disabled);
-    assert.match(fields.token.value, /^(?!K10)[A-Za-z0-9+\/]{8}$/);
+    assert.match(fields.token.value, /^(?!K10)[A-Za-z0-9]{8}$/);
     assert.ok(get('#k3s-command').textContent.includes('K3S_TOKEN=' + fields.token.value));
     fields.token.value = customToken;
     get('form').listeners.input();
@@ -1025,7 +1039,7 @@ for (const helm of ['none', 'v4.1.0']) test('local K3s expansion keeps release f
   assert.deepEqual(bundle.options, { ...options, helm, token: tokenOf(files) });
   const changed = { ...bundle.options, nodes: options.nodes + '\nextra|192.168.10.20|agent', retention: '9' };
   const fresh = await importBundle(await archiveBlob(bundle.contents({ ...changed, token: '' }, toolkit)));
-  assert.match(fresh.options.token, /^(?!K10)[A-Za-z0-9+\/]{8}$/);
+  assert.match(fresh.options.token, /^(?!K10)[A-Za-z0-9]{8}$/);
   assert.notEqual(fresh.options.token, changed.token);
   const result = await archiveBlob(bundle.contents(changed, toolkit));
   assert.deepEqual((await importBundle(result)).options, changed);

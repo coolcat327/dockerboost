@@ -15,7 +15,7 @@ export function resolveToken(token) {
   // K3s interprets the K10 prefix as a secure token with a CA hash.
   do {
     token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(6))));
-  } while (token.startsWith('K10'));
+  } while (token.startsWith('K10') || !/^[A-Za-z0-9]{8}$/.test(token));
   return token;
 }
 
